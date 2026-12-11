@@ -26,6 +26,21 @@ if(NOT dr_libs_POPULATED)
 endif()
 set(DR_LIBS_DIR ${dr_libs_SOURCE_DIR})
 
+# ONNX Runtime（CPU 版、配布済みのバイナリ。MIT）
+FetchContent_Declare(onnxruntime
+  URL https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip)
+FetchContent_GetProperties(onnxruntime)
+if(NOT onnxruntime_POPULATED)
+  FetchContent_Populate(onnxruntime)
+endif()
+add_library(onnxruntime::onnxruntime SHARED IMPORTED GLOBAL)
+set_target_properties(onnxruntime::onnxruntime PROPERTIES
+  IMPORTED_LOCATION ${onnxruntime_SOURCE_DIR}/lib/onnxruntime.dll
+  IMPORTED_IMPLIB ${onnxruntime_SOURCE_DIR}/lib/onnxruntime.lib
+  INTERFACE_INCLUDE_DIRECTORIES ${onnxruntime_SOURCE_DIR}/include)
+set(SKULPIT_ORT_DLL ${onnxruntime_SOURCE_DIR}/lib/onnxruntime.dll)
+set(SKULPIT_MODEL ${CMAKE_CURRENT_SOURCE_DIR}/models/swift_f0.onnx)
+
 add_subdirectory(core)
 
 enable_testing()
