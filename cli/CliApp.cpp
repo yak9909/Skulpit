@@ -128,6 +128,7 @@ int runCli(const std::vector<std::string>& args) {
                 : formant == "lpc" ? FormantMode::Lpc : FormantMode::TrueEnvelope;
   p.keepInflection = std::stof(get("keep-inflection", "0"));
   p.voiceStrength = std::stof(get("voice-strength", "0.5"));
+  p.noiseSync = std::stof(get("noise-sync", "0.7"));
   const int block = std::max(1, std::stoi(get("block", "512")));
   // 切り分け用：--solo voice|residual で片方だけを出す
   const std::string solo = get("solo", "");
