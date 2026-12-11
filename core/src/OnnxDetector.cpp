@@ -20,7 +20,7 @@ constexpr int kBatch = 8;  // 1 回の推論で確定させるフレーム数（
 constexpr int kWindowFrames = kLeftFrames + kBatch + kRightFrames;
 constexpr int kWindow16 = kWindowFrames * kModelHop;
 constexpr int kPhases = 512;  // 再標本化の表の細かさ
-constexpr double kFrameCenter16 = 128.0;              // フレーム k の中心 = k*256 + これ
+constexpr double kFrameCenter16 = 0.0;  // フレーム k の中心 = k*256 + これ（onnx_step_alignment で確かめた値）
 constexpr float kFmin = 46.875f, kFmax = 2093.75f;
 constexpr float kSilencePeak = 1e-3f;
 constexpr double kCutoffHz = 7000.0;
