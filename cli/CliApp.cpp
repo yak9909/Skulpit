@@ -16,6 +16,7 @@
 
 #include "MidiFile.h"
 #include "skulpit/Engine.h"
+#include "skulpit/Shifter.h"
 
 namespace skulpit {
 

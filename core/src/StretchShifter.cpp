@@ -38,6 +38,8 @@ int StretchShifter::latencySamples() const {
   return impl_->stretch.inputLatency() + impl_->stretch.outputLatency();
 }
 
+int StretchShifter::inputLatencySamples() const { return impl_->stretch.inputLatency(); }
+
 void StretchShifter::process(float* const* in, float* const* out, int numChannels, int n, float ratio,
                              bool formantCompensate, float formantSemis) {
   Impl& m = *impl_;

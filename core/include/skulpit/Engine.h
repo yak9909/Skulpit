@@ -1,33 +1,31 @@
 #pragma once
 #include <filesystem>
-#include <memory>
 #include <vector>
 
-#include "skulpit/NoiseBlender.h"
 #include "skulpit/OnnxDetector.h"
+#include "skulpit/PitchRefiner.h"
+#include "skulpit/PitchSmoother.h"
 #include "skulpit/PitchTracker.h"
-#include "skulpit/Separator.h"
-#include "skulpit/Shifter.h"
+#include "skulpit/StretchShifter.h"
 #include "skulpit/TargetPitch.h"
 #include "skulpit/Types.h"
 #include "skulpit/YinDetector.h"
 
 namespace skulpit {
 
-// 検出 → 追跡 → 分離 → 目標 → シフト → 声以外を戻す、をまとめる。
+// 検出 → 測り直し → ならし → 目標 → 全帯域を Signalsmith でシフト →
+// 有声の度合いで「シフトした音」と「元の音」を時間方向になめらかに切り替える。
 // 任意のブロック長で処理し、遅れは prepare 後は固定。
 class Engine {
 public:
   void prepare(double sr, int maxBlock, int numChannels, const std::filesystem::path& modelPath = {});
   void reset();
-  void setParams(const Params& p) { params_ = p; }  // process と同じスレッドから呼ぶ
-  TargetPitch& target() { return target_; }         // setSource / noteOn などを呼ぶ
-  void process(float* const* channels, int numChannels, int numSamples);  // その場で書き換える
+  void setParams(const Params& p) { params_ = p; }
+  TargetPitch& target() { return target_; }
+  void process(float* const* channels, int numChannels, int numSamples);
   int latencySamples() const { return latency_; }
-  // 目標の計算が入力から何サンプル遅れているか（MIDI などをこの分だけ遅らせて渡すため）
   int pitchLatencySamples() const { return pitchLatency_; }
   bool usingModel() const { return useOnnx_; }
-  // GUI 用（最新の 1 フレーム）
   PitchFrame lastDetected() const { return lastFrame_; }
   float lastTargetHz() const { return lastTarget_; }
 
@@ -37,7 +35,6 @@ private:
     int pos = 0;
     void init(int len) { buf.assign(std::max(1, len), 0.f); pos = 0; }
     void clear() { std::fill(buf.begin(), buf.end(), 0.f); pos = 0; }
-    // len = 0 の遅延にも対応（buf の長さ = 遅延）
     float push(float x, int len) {
       if (len == 0) return x;
       const float y = buf[pos];
@@ -46,36 +43,36 @@ private:
       return y;
     }
   };
-  struct HopInfo { float srcHz = 0.f, targetHz = 0.f, ratio = 1.f, voiced = 0.f; };
+  struct HopInfo { float srcHz = 0.f, targetHz = 0.f, ratio = 1.f; bool voiced = false; };
+  static constexpr int kRing = 256;  // hops_ の長さ（シフトの出力の遅れ / kHop より長いこと）
 
-  void processBlock();                       // stftHop_ 分をまとめて処理する
-  PitchFrame detectHop(const float* mono);  // 検出の 1 刻み
+  void processHop();
+  const HopInfo& hopAt(long k) const;
 
   double sr_ = 48000;
-  int numCh_ = 1, fftSize_ = 2048;
+  int numCh_ = 1;
   Params params_;
-  // 部品
   bool useOnnx_ = false;
   OnnxDetector onnx_;
   YinDetector yin_;
   PitchTracker tracker_;
+  PitchRefiner refiner_;
+  PitchSmoother smoother_;
   TargetPitch target_;
-  Separator sep_;
-  std::vector<Shifter> shift_;
-  std::vector<NoiseBlender> blend_;
-  // 遅れ
-  int stftHop_ = 512, subHops_ = 4;  // 分離とシフトの刻み（= FFT の長さ / 4）と、その中の検出の刻みの数
-  int detLatency_ = 0, pitchLatency_ = 0, alignDelay_ = 0, stageDelay_ = 0, latency_ = 0;
-  int64_t hopCount_ = 0;
+  StretchShifter shifter_;
+  // 遅れ（サンプル）
+  int shiftAlign_ = 0;  // 比率を当てる時刻の補正（hop）
+  int detLatency_ = 0, pitchLatency_ = 0, audioDelay_ = 0, shiftIn_ = 0, shiftOut_ = 0, latency_ = 0;
+  long hopCount_ = 0;
   // バッファ
   int fifoPos_ = 0;
-  std::vector<std::vector<float>> inFifo_, outFifo_;
-  std::vector<float> mono_, yinHist_, monoAligned_;
-  PitchFrame lastPf_{};
-  std::vector<std::vector<float>> aligned_, voice_, resid_, shifted_;
-  std::vector<Delay> alignDelay_d_, residDelay_d_;
-  Delay monoDelay_;
-  std::vector<HopInfo> hops_;  // 環状（hop 番号で引く）
+  std::vector<std::vector<float>> inFifo_, outFifo_, delayed_, shifted_;
+  std::vector<float> mono_, yinHist_, monoRing_, refineFrame_;
+  long monoCount_ = 0;
+  std::vector<Delay> audioDelay_d_, dryDelay_d_;
+  std::vector<HopInfo> hops_;
+  HopInfo empty_{};
+  float gate_ = 0.f, gateStep_ = 0.f;
   PitchFrame lastFrame_{};
   float lastTarget_ = 0.f;
 };

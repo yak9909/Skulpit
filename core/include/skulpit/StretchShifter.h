@@ -17,6 +17,7 @@ public:
   void process(float* const* in, float* const* out, int numChannels, int n, float ratio, bool formantCompensate,
                float formantSemis);
   int latencySamples() const;
+  int inputLatencySamples() const;  // 入力から、比率が当たる時刻までの遅れ
 
 private:
   struct Impl;

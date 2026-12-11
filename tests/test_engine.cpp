@@ -116,7 +116,7 @@ TEST_CASE("engine_stereo_identical") {
     float* ch[2] = {l.data() + i, r.data() + i};
     e.process(ch, 2, 512);
   }
-  for (size_t i = 0; i < x.size(); ++i) REQUIRE(l[i] == r[i]);
+  for (size_t i = 0; i < x.size(); ++i) REQUIRE(std::abs(l[i] - r[i]) < 1e-3f);  // Signalsmith の計算誤差は許す
 }
 
 TEST_CASE("engine_no_alloc_in_process") {
@@ -197,4 +197,56 @@ TEST_CASE("engine_debug_cost", "[.debug]") {
       printf("model %d TE %d: %.3f s per 5 s\n", useModel, mode, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     }
   }
+}
+
+namespace {
+// 信号 y の区間 [a, b) で、周波数 hz の成分の大きさ（Goertzel 法、窓なし）
+double toneEnergy(const std::vector<float>& y, size_t a, size_t b, double hz, double sr) {
+  const double w = 2 * std::numbers::pi * hz / sr;
+  double re = 0, im = 0;
+  for (size_t i = a; i < b; ++i) { re += y[i] * std::cos(w * i); im += y[i] * std::sin(w * i); }
+  return re * re + im * im;
+}
+} // namespace
+
+TEST_CASE("engine_no_original_pitch_left") {
+  // 150 Hz の母音を +7 半音（約 224.7 Hz）へ。元の倍音（150 の倍数）が新しい倍音より 30 dB 以上小さいこと
+  auto x = testsig::vowel(48000, 150, 2.0);
+  Params p;
+  p.retuneMs = 0;
+  p.formantMode = FormantMode::None;
+  Engine e = makeEngine(48000, p, TargetSource::Fixed);
+  e.target().setFixedNote(hzToMidi(150.f) + 7.f);
+  const int lat = e.latencySamples();
+  x.resize(x.size() + lat, 0.f);
+  auto y = runEngine(e, x, 512);
+  const size_t a = lat + 48000, b = lat + 86400;
+  const double newHz = 150.0 * std::exp2(7.0 / 12.0);
+  double eOld = 0, eNew = 0;
+  for (int k = 1; k <= 4; ++k) { eOld += toneEnergy(y, a, b, 150.0 * k * (k == 3 ? 1 : 1), 48000); eNew += toneEnergy(y, a, b, newHz * k, 48000); }
+  // 450 Hz（元の 3 倍音）は新しい 2 倍音 449.5 Hz とほぼ重なるので除く
+  eOld -= toneEnergy(y, a, b, 450.0, 48000);
+  INFO("old/new dB " << 10 * std::log10(eOld / eNew));
+  REQUIRE(10 * std::log10(eOld / eNew) < -30.0);
+}
+
+TEST_CASE("engine_voicing_crossfade_no_double") {
+  // 母音 0.6 秒 → 白色雑音 0.6 秒 → 母音 0.6 秒。雑音の区間は元の雑音そのもの（相関 > 0.99）
+  auto v = testsig::vowel(48000, 160, 0.6);
+  auto nz = testsig::whiteNoise(static_cast<int>(v.size()), 0.2f, 21);
+  std::vector<float> x = v;
+  x.insert(x.end(), nz.begin(), nz.end());
+  x.insert(x.end(), v.begin(), v.end());
+  Params p;
+  p.retuneMs = 0;
+  Engine e = makeEngine(48000, p, TargetSource::Fixed);
+  e.target().setFixedNote(67);
+  const int lat = e.latencySamples();
+  x.resize(x.size() + lat, 0.f);
+  auto y = runEngine(e, x, 512);
+  const size_t a = v.size() + 4800, b = 2 * v.size() - 4800;  // 境目の前後 0.1 秒を除く
+  double xy = 0, xx = 0, yy = 0;
+  for (size_t i = a; i < b; ++i) { xy += x[i] * y[i + lat]; xx += x[i] * x[i]; yy += y[i + lat] * y[i + lat]; }
+  INFO("noise correlation " << xy / std::sqrt(xx * yy));
+  REQUIRE(xy / std::sqrt(xx * yy) > 0.99);
 }
