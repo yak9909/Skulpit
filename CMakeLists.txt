@@ -19,7 +19,11 @@ FetchContent_Declare(dr_libs
   GIT_REPOSITORY https://github.com/mackron/dr_libs.git
   GIT_TAG master
   GIT_SHALLOW TRUE)
-FetchContent_MakeAvailable(Catch2)
+FetchContent_Declare(signalsmith-stretch
+  GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git
+  GIT_TAG 1.4.0
+  GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(Catch2 signalsmith-stretch)
 FetchContent_GetProperties(dr_libs)
 if(NOT dr_libs_POPULATED)
   FetchContent_Populate(dr_libs)
