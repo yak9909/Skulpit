@@ -1,0 +1,176 @@
+#include "CliApp.h"
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#define DR_WAV_IMPLEMENTATION
+#include <dr_wav.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "MidiFile.h"
+#include "skulpit/Engine.h"
+
+namespace skulpit {
+
+namespace {
+
+const char* kUsage =
+    "usage: skulpit-cli --in <wav> --out <wav>\n"
+    "  [--target sine|fixed|scale|midi] [--sine-center auto|<midi note>] [--sine-depth 12]\n"
+    "  [--sine-period 4] [--note <midi note>] [--midi <file.mid>]\n"
+    "  [--formant none|cepstrum|lpc|true] [--keep-inflection 0..1] [--voice-strength 0..1]\n"
+    "  [--block 512] [--model <onnx>]\n";
+
+struct Wav { unsigned channels = 0; unsigned sr = 0; std::vector<float> data; };  // インターリーブ
+
+bool readWav(const std::string& path, Wav& w) {
+  drwav_uint64 frames = 0;
+  float* p = drwav_open_file_and_read_pcm_frames_f32(path.c_str(), &w.channels, &w.sr, &frames, nullptr);
+  if (!p) return false;
+  w.data.assign(p, p + frames * w.channels);
+  drwav_free(p, nullptr);
+  return true;
+}
+
+bool writeWav16(const std::string& path, const Wav& w) {
+  drwav_data_format fmt{};
+  fmt.container = drwav_container_riff;
+  fmt.format = DR_WAVE_FORMAT_PCM;
+  fmt.channels = w.channels;
+  fmt.sampleRate = w.sr;
+  fmt.bitsPerSample = 16;
+  drwav wav;
+  if (!drwav_init_file_write(&wav, path.c_str(), &fmt, nullptr)) return false;
+  std::vector<drwav_int16> pcm(w.data.size());
+  for (size_t i = 0; i < pcm.size(); ++i)
+    pcm[i] = static_cast<drwav_int16>(std::lround(std::clamp(w.data[i], -1.f, 1.f) * 32767.f));
+  const drwav_uint64 n = drwav_write_pcm_frames(&wav, pcm.size() / w.channels, pcm.data());
+  drwav_uninit(&wav);
+  return n == pcm.size() / w.channels;
+}
+
+std::filesystem::path defaultModel() {
+  // 実行ファイルと同じ場所の swift_f0.onnx
+  wchar_t buf[4096];
+  const DWORD n = GetModuleFileNameW(nullptr, buf, 4096);
+  return std::filesystem::path(std::wstring(buf, n)).parent_path() / "swift_f0.onnx";
+}
+
+// Engine に通す。notes があれば、検出の遅れの分だけ遅らせて渡す。
+std::vector<std::vector<float>> render(const Wav& in, const Params& p, TargetSource src, float fixedNote,
+                                       float sineCenter, float sineDepth, float sinePeriod,
+                                       const std::vector<MidiNoteEvent>& notes, int block,
+                                       const std::filesystem::path& model, std::vector<float>* detected) {
+  const int nc = static_cast<int>(std::min(in.channels, 2u));
+  Engine e;
+  e.prepare(in.sr, block, nc, model);
+  e.setParams(p);
+  e.target().setSource(src);
+  e.target().setFixedNote(fixedNote);
+  e.target().setSine(sineCenter, sineDepth, sinePeriod);
+  const size_t frames = in.data.size() / in.channels;
+  const int lat = e.latencySamples();
+  const size_t total = frames + lat;
+  std::vector<std::vector<float>> ch(nc, std::vector<float>(total, 0.f));
+  for (size_t i = 0; i < frames; ++i)
+    for (int c = 0; c < nc; ++c) ch[c][i] = in.data[i * in.channels + c];
+  size_t nextNote = 0;
+  for (size_t pos = 0; pos < total; pos += block) {
+    const int n = static_cast<int>(std::min<size_t>(block, total - pos));
+    // 目標は、入力から pitchLatency だけ前の時刻のフレームで計算される
+    const double frameSec = (static_cast<double>(pos) - e.pitchLatencySamples()) / in.sr;
+    while (nextNote < notes.size() && notes[nextNote].timeSec <= frameSec) {
+      if (notes[nextNote].on) e.target().noteOn(notes[nextNote].note);
+      else e.target().noteOff(notes[nextNote].note);
+      ++nextNote;
+    }
+    float* ptrs[2] = {ch[0].data() + pos, ch[nc - 1].data() + pos};
+    e.process(ptrs, nc, n);
+    if (detected) {
+      const PitchFrame f = e.lastDetected();
+      if (f.f0Hz > 0.f && f.voicedProb > 0.5f) detected->push_back(f.f0Hz);
+    }
+  }
+  for (auto& c : ch) c.erase(c.begin(), c.begin() + lat);
+  return ch;
+}
+
+} // namespace
+
+int runCli(const std::vector<std::string>& args) {
+  std::map<std::string, std::string> a;
+  for (size_t i = 0; i + 1 < args.size(); i += 2) {
+    if (args[i].rfind("--", 0) != 0) { std::fputs(kUsage, stderr); return 2; }
+    a[args[i].substr(2)] = args[i + 1];
+  }
+  if (args.size() % 2 != 0 || !a.count("in") || !a.count("out")) { std::fputs(kUsage, stderr); return 2; }
+  auto get = [&](const char* k, const std::string& def) { return a.count(k) ? a[k] : def; };
+
+  Wav in;
+  if (!readWav(a["in"], in) || in.channels == 0) { std::fprintf(stderr, "cannot read %s\n", a["in"].c_str()); return 1; }
+
+  Params p;
+  const std::string formant = get("formant", "true");
+  p.formantMode = formant == "none" ? FormantMode::None : formant == "cepstrum" ? FormantMode::Cepstrum
+                : formant == "lpc" ? FormantMode::Lpc : FormantMode::TrueEnvelope;
+  p.keepInflection = std::stof(get("keep-inflection", "0"));
+  p.voiceStrength = std::stof(get("voice-strength", "0.5"));
+  const int block = std::max(1, std::stoi(get("block", "512")));
+  const std::filesystem::path model = a.count("model") ? std::filesystem::path(a["model"]) : defaultModel();
+
+  const std::string target = get("target", "sine");
+  TargetSource src = target == "fixed" ? TargetSource::Fixed : target == "scale" ? TargetSource::Scale
+                   : target == "midi" ? TargetSource::Midi : TargetSource::Sine;
+  std::vector<MidiNoteEvent> notes;
+  if (src == TargetSource::Midi) {
+    notes = readMidiFile(get("midi", ""));
+    if (notes.empty()) { std::fprintf(stderr, "cannot read MIDI notes from %s\n", get("midi", "").c_str()); return 1; }
+  }
+  const float fixedNote = std::stof(get("note", "60"));
+  float sineCenter = 60.f;
+  const float sineDepth = std::stof(get("sine-depth", "12"));
+  const float sinePeriod = std::stof(get("sine-period", "4"));
+  const std::string center = get("sine-center", "auto");
+  if (src == TargetSource::Sine && center == "auto") {
+    // 1 回目：検出だけ（補正なし）を回し、有声のフレームの F0 の中央値に最も近い音を中心にする
+    Params bypass = p;
+    bypass.noMidiMode = NoMidiMode::Bypass;
+    std::vector<float> f0;
+    render(in, bypass, TargetSource::Midi, 60, 60, 0, 4, {}, block, model, &f0);
+    if (!f0.empty()) {
+      std::nth_element(f0.begin(), f0.begin() + f0.size() / 2, f0.end());
+      sineCenter = std::round(hzToMidi(f0[f0.size() / 2]));
+    }
+    std::fprintf(stderr, "sine center: MIDI %.0f (%zu voiced frames)\n", sineCenter, f0.size());
+  } else if (src == TargetSource::Sine) {
+    sineCenter = std::stof(center);
+  }
+
+  auto ch = render(in, p, src, fixedNote, sineCenter, sineDepth, sinePeriod, notes, block, model, nullptr);
+  Wav out;
+  out.channels = in.channels;
+  out.sr = in.sr;
+  const size_t frames = in.data.size() / in.channels;
+  out.data.resize(frames * in.channels);
+  for (size_t i = 0; i < frames; ++i)
+    for (unsigned c = 0; c < in.channels; ++c) out.data[i * in.channels + c] = ch[std::min<size_t>(c, ch.size() - 1)][i];
+  // 元の素材が 0 dBFS 近くまで大きいと、補正後に 1.0 を超えて割れる。超えたら全体を下げる。
+  float peak = 0.f;
+  for (float v : out.data) peak = std::max(peak, std::abs(v));
+  if (peak > 0.999f) {
+    const float g = 0.98f / peak;
+    for (float& v : out.data) v *= g;
+    std::fprintf(stderr, "output peak %.2f dBFS; lowered by %.2f dB to avoid clipping\n", 20 * std::log10(peak), -20 * std::log10(g));
+  }
+  if (!writeWav16(a["out"], out)) { std::fprintf(stderr, "cannot write %s\n", a["out"].c_str()); return 1; }
+  return 0;
+}
+
+} // namespace skulpit

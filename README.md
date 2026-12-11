@@ -7,3 +7,32 @@
 - 設計書：[docs/superpowers/specs/2026-12-12-skulpit-realtime-design.md](docs/superpowers/specs/2026-12-12-skulpit-realtime-design.md)
 - 対象の DAW：REAPER、FL Studio（Windows）
 - ライセンス：AGPLv3（[LICENSE](LICENSE)）
+
+## ビルド
+
+Windows、Visual Studio 2022（Build Tools 可）、CMake 3.25 以上。依存（Catch2、dr_libs、ONNX Runtime）は CMake が取ってきます。
+
+```sh
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+## コマンドラインツール（skulpit-cli）
+
+WAV を読み込んで補正し、WAV（16 bit）で書き出します。`build/cli/Release/skulpit-cli.exe` の横に `onnxruntime.dll` と `swift_f0.onnx` が置かれます。
+
+```sh
+skulpit-cli --in in.wav --out out.wav [--target sine|fixed|scale|midi]
+            [--sine-center auto|<MIDI ノート>] [--sine-depth 12] [--sine-period 4]
+            [--note <MIDI ノート>] [--midi <file.mid>]
+            [--formant none|cepstrum|lpc|true] [--keep-inflection 0..1] [--voice-strength 0..1]
+            [--block 512] [--model <onnx>]
+```
+
+- `--target sine`：音の高さを、中心の音から ±`sine-depth` 半音、`sine-period` 秒周期でうねらせます。`--sine-center auto` は素材の声の高さの中央値に最も近い音を中心にします。
+- `--target fixed --note 60`：すべてを指定した音（60 = C4）に合わせます。
+- `--target midi --midi melody.mid`：MIDI ファイルのノートに合わせます。
+- 出力が 0 dBFS を超える場合は、割れないよう全体の音量を下げて書き出します（下げた量を表示します）。
+
+`tools/render_trial.ps1` は、`test-audio/` の素材からお試しの音を `test-audio/out/` に書き出します。

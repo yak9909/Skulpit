@@ -123,7 +123,10 @@ void Shifter::process(const float* in, float ratio, FormantMode mode, float form
           const int s0 = std::clamp(static_cast<int>(src), 0, bins_ - 2);
           const float fr = std::clamp(src - s0, 0.f, 1.f);
           const float envDst = env_[s0] + fr * (env_[s0 + 1] - env_[s0]);
-          m *= std::exp(std::clamp(envDst - env_[k], -12.f, 6.f));
+          // 包絡の比で直す。ただし、包絡が古い（2 hop ごとの見積もり）・谷が深いなどで比が暴れないよう、
+          // 上げ幅は +17 dB まで、直した後の大きさは行き先の包絡の 2 倍（+6 dB）までにする。
+          m *= std::exp(std::clamp(envDst - env_[k], -12.f, 2.f));
+          m = std::min(m, 2.f * std::exp(envDst));
         }
         const float ph = syn + (phase_[k] - phase_[kp]);
         out_[kd] += std::polar(m, ph);
