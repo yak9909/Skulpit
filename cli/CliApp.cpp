@@ -67,7 +67,8 @@ std::filesystem::path defaultModel() {
 std::vector<std::vector<float>> render(const Wav& in, const Params& p, TargetSource src, float fixedNote,
                                        float sineCenter, float sineDepth, float sinePeriod,
                                        const std::vector<MidiNoteEvent>& notes, int block,
-                                       const std::filesystem::path& model, std::vector<float>* detected) {
+                                       const std::filesystem::path& model, std::vector<float>* detected,
+                                       std::FILE* csv = nullptr) {
   const int nc = static_cast<int>(std::min(in.channels, 2u));
   Engine e;
   e.prepare(in.sr, block, nc, model);
@@ -93,6 +94,11 @@ std::vector<std::vector<float>> render(const Wav& in, const Params& p, TargetSou
     }
     float* ptrs[2] = {ch[0].data() + pos, ch[nc - 1].data() + pos};
     e.process(ptrs, nc, n);
+    if (csv) {
+      const PitchFrame f = e.lastDetected();
+      std::fprintf(csv, "%.4f,%.2f,%.3f,%.2f\n", (static_cast<double>(pos + n) - e.pitchLatencySamples()) / in.sr,
+                   f.f0Hz, f.voicedProb, e.lastTargetHz());
+    }
     if (detected) {
       const PitchFrame f = e.lastDetected();
       if (f.f0Hz > 0.f && f.voicedProb > 0.5f) detected->push_back(f.f0Hz);
@@ -123,7 +129,33 @@ int runCli(const std::vector<std::string>& args) {
   p.keepInflection = std::stof(get("keep-inflection", "0"));
   p.voiceStrength = std::stof(get("voice-strength", "0.5"));
   const int block = std::max(1, std::stoi(get("block", "512")));
+  // 切り分け用：--solo voice|residual で片方だけを出す
+  const std::string solo = get("solo", "");
+  if (solo == "voice") p.residualGainDb = -200.f;
+  if (solo == "residual") p.voiceGainDb = -200.f;
   const std::filesystem::path model = a.count("model") ? std::filesystem::path(a["model"]) : defaultModel();
+
+  // 切り分け用：--shift-only <半音>。検出も分離も使わず、全体を一定量だけ動かす
+  if (a.count("shift-only")) {
+    const float ratio = std::exp2(std::stof(a["shift-only"]) / 12.f);
+    Wav out = in;
+    const size_t frames = in.data.size() / in.channels;
+    int n = 2048;
+    Shifter sh;
+    sh.prepare(in.sr, n, n / 4);
+    const int lat = sh.latencySamples(), hop = n / 4;
+    for (unsigned c = 0; c < in.channels; ++c) {
+      sh.reset();
+      std::vector<float> x(frames + lat + hop, 0.f), y(x.size(), 0.f);
+      for (size_t i = 0; i < frames; ++i) x[i] = in.data[i * in.channels + c];
+      for (size_t i = 0; i + hop <= x.size(); i += hop) sh.process(x.data() + i, ratio, p.formantMode, 1.f, 0.f, y.data() + i);
+      for (size_t i = 0; i < frames; ++i) out.data[i * in.channels + c] = y[i + lat];
+    }
+    float peak = 0.f;
+    for (float v : out.data) peak = std::max(peak, std::abs(v));
+    if (peak > 0.999f) for (float& v : out.data) v *= 0.98f / peak;
+    return writeWav16(a["out"], out) ? 0 : 1;
+  }
 
   const std::string target = get("target", "sine");
   TargetSource src = target == "fixed" ? TargetSource::Fixed : target == "scale" ? TargetSource::Scale
@@ -153,7 +185,10 @@ int runCli(const std::vector<std::string>& args) {
     sineCenter = std::stof(center);
   }
 
-  auto ch = render(in, p, src, fixedNote, sineCenter, sineDepth, sinePeriod, notes, block, model, nullptr);
+  std::FILE* csv = a.count("f0-csv") ? std::fopen(a["f0-csv"].c_str(), "w") : nullptr;
+  if (csv) std::fputs("time_sec,f0_hz,voiced,target_hz\n", csv);
+  auto ch = render(in, p, src, fixedNote, sineCenter, sineDepth, sinePeriod, notes, block, model, nullptr, csv);
+  if (csv) std::fclose(csv);
   Wav out;
   out.channels = in.channels;
   out.sr = in.sr;
