@@ -32,17 +32,24 @@ void Fft::transform(std::complex<float>* d, bool inv) {
   const int h = n_ / 2;
   for (int i = 0; i < h; ++i)
     if (i < bitrev_[i]) std::swap(d[i], d[bitrev_[i]]);
+  // std::complex の掛け算は遅いので、実部と虚部を直接計算する
+  float* x = reinterpret_cast<float*>(d);
+  const float* tw = reinterpret_cast<const float*>(twiddle_.data());
+  const float sign = inv ? -1.f : 1.f;
   for (int len = 2; len <= h; len <<= 1) {
     const int step = n_ / len;  // 長さ n の表での刻み
     const int half = len / 2;
-    for (int i = 0; i < h; i += len) {
-      for (int j = 0; j < half; ++j) {
-        std::complex<float> w = twiddle_[j * step];
-        if (inv) w = std::conj(w);
-        const std::complex<float> u = d[i + j];
-        const std::complex<float> v = d[i + j + half] * w;
-        d[i + j] = u + v;
-        d[i + j + half] = u - v;
+    for (int j = 0; j < half; ++j) {
+      const float wr = tw[2 * j * step], wi = sign * tw[2 * j * step + 1];
+      for (int i = j; i < h; i += len) {
+        float* a = x + 2 * i;
+        float* b = x + 2 * (i + half);
+        const float vr = b[0] * wr - b[1] * wi;
+        const float vi = b[0] * wi + b[1] * wr;
+        b[0] = a[0] - vr;
+        b[1] = a[1] - vi;
+        a[0] += vr;
+        a[1] += vi;
       }
     }
   }

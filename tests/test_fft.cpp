@@ -35,3 +35,13 @@ TEST_CASE("fft_sine_peak") {
     if (std::abs(X[k]) > std::abs(X[best])) best = k;
   REQUIRE(best == static_cast<int>(std::lround(1000.0 * n / 48000.0)));
 }
+
+#include <chrono>
+TEST_CASE("fft_debug_speed", "[.debug]") {
+  Fft fft(2048);
+  std::vector<float> x(2048, 0.1f);
+  std::vector<std::complex<float>> X(1025);
+  const auto t0 = std::chrono::steady_clock::now();
+  for (int i = 0; i < 10000; ++i) { fft.forward(x.data(), X.data()); fft.inverse(X.data(), x.data()); }
+  printf("us per fft: %.2f\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() / 20000 * 1e6);
+}

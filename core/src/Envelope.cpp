@@ -5,6 +5,10 @@
 
 namespace skulpit {
 
+namespace {
+constexpr int kTrueEnvelopeIterations = 8;  // 反復の上限（重さとの兼ね合い）
+} // namespace
+
 void EnvelopeEstimator::prepare(int fftSize, double sr) {
   n_ = fftSize;
   bins_ = n_ / 2 + 1;
@@ -74,12 +78,13 @@ void EnvelopeEstimator::estimate(FormantMode mode, const float* logMag, float f0
       // Röbel & Rodet 2005：元の振幅を下回らないよう持ち上げながら、ケプストラムでなめらかにする
       const float thresh = 0.1f * std::log(10.f) / 20.f;
       std::copy(logMag, logMag + bins_, work_.begin());
-      for (int it = 0; it < 20; ++it) {
+      for (int it = 0; it < kTrueEnvelopeIterations; ++it) {
         cepstralSmooth(work_.data(), order, envOut);
         float worst = 0.f;
         for (int k = 0; k < bins_; ++k) {
           worst = std::max(worst, logMag[k] - envOut[k]);
-          work_[k] = std::max(logMag[k], envOut[k]);
+          // 過緩和（係数 2）で収束を早める
+          work_[k] = envOut[k] + 2.f * (std::max(logMag[k], envOut[k]) - envOut[k]);
         }
         if (worst < thresh) break;
       }

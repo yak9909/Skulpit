@@ -9,7 +9,7 @@ namespace skulpit {
 namespace {
 constexpr float kTwoPi = 2.f * std::numbers::pi_v<float>;
 float princarg(float p) { return p - kTwoPi * std::round(p / kTwoPi); }
-constexpr int kEnvEvery = 4;  // 包絡は 4 hop ごとに測り直す（重いため）
+constexpr int kEnvEvery = 2;  // 包絡を測り直す間隔（hop 単位）
 } // namespace
 
 void Shifter::prepare(double sr, int fftSize, int hop) {

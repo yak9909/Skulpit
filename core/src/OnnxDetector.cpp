@@ -123,6 +123,8 @@ struct OnnxDetector::Impl {
 
 OnnxDetector::OnnxDetector() : impl_(std::make_unique<Impl>()) {}
 OnnxDetector::~OnnxDetector() = default;
+OnnxDetector::OnnxDetector(OnnxDetector&&) noexcept = default;
+OnnxDetector& OnnxDetector::operator=(OnnxDetector&&) noexcept = default;
 
 bool OnnxDetector::load(const std::filesystem::path& model) {
   try {

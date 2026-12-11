@@ -14,6 +14,8 @@ public:
   ~OnnxDetector();
   OnnxDetector(const OnnxDetector&) = delete;
   OnnxDetector& operator=(const OnnxDetector&) = delete;
+  OnnxDetector(OnnxDetector&&) noexcept;
+  OnnxDetector& operator=(OnnxDetector&&) noexcept;
 
   bool load(const std::filesystem::path& model);  // 失敗なら false
   bool loaded() const;
