@@ -1,0 +1,30 @@
+#pragma once
+#include <vector>
+
+#include "skulpit/Types.h"
+
+namespace skulpit {
+
+// 検出した F0 の揺れをならし、有声・無声の判定を安定させる（先読みあり）。
+// 判定：入る基準 confidence >= 0.5、出る基準 < 0.35。4 フレーム未満の有声は無声に、
+// 24 フレーム未満の無声の途切れは有声として前後の F0 を対数で補間する。
+// F0：対数で 5 フレームの中央値のあと前後 3 フレームの平均。4 半音を超える跳びはならさない。
+class PitchSmoother {
+public:
+  void prepare(int lookaheadFrames = 28);
+  void reset();
+  PitchFrame push(const PitchFrame& raw);  // lookaheadFrames 前のフレームを返す
+  int latencyFrames() const { return L_; }
+
+private:
+  static constexpr int kRing = 128;
+  struct Slot { float logF0 = 0.f; float conf = 0.f; bool v = false; float med = 0.f; };
+  Slot& at(long i) { return ring_[static_cast<size_t>(((i % kRing) + kRing) % kRing)]; }
+  bool voicedFinal(long t);
+  int L_ = 28;
+  long n_ = 0;  // 入ったフレームの数
+  bool state_ = false;
+  std::vector<Slot> ring_;
+};
+
+} // namespace skulpit
