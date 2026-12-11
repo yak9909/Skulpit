@@ -9,3 +9,6 @@ build/
 out/
 .vs/
 *.user
+
+# 計画の実行用の作業フォルダ
+.superpowers/
