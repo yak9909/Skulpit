@@ -11,10 +11,22 @@ struct PitchCandidate { float f0Hz = 0.f; float score = 0.f; };
 struct PitchFrame { float f0Hz = 0.f; float voicedProb = 0.f; float confidence = 0.f; };
 
 enum class FormantMode { None, Cepstrum, Lpc, TrueEnvelope };
+// 音の高さの動かし方。Stretch＝周波数に分けて動かす、Psola＝波を 1 周期ずつ並べ直す
+enum class ShiftMode { Stretch, Psola };
 enum class NoMidiMode { Scale, Bypass };
 enum class TargetSource { Midi, Scale, Sine, Fixed };
 
+// シフト部品に渡す、ある時刻の指示
+struct ShiftControl {
+  float ratio = 1.f;          // 高さの比率
+  float f0Hz = 0.f;           // 元の声の高さ
+  bool voiced = false;        // 声の区間か
+  float formantFollow = 0.f;  // 声の質感を高さと一緒に動かす割合（0 = 保つ、1 = 一緒に動く）
+  float formantSemis = 0.f;   // 声の質感をさらにずらす量
+};
+
 struct Params {
+  ShiftMode shiftMode = ShiftMode::Psola;
   float voiceStrength = 0.5f;      // 0..1 声として扱う強さ
   float keepInflection = 0.0f;     // 0..1 抑揚を残す量
   float retuneMs = 20.0f;          // 目標へ移る時間
