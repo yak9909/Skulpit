@@ -6,7 +6,9 @@
 namespace skulpit {
 
 namespace {
-constexpr float kEnter = 0.5f, kExit = 0.15f;  // 消え際は確信度が下がるので、出る基準を低くする
+constexpr float kEnter = 0.5f, kExit = 0.35f;
+constexpr float kTailExit = 0.15f;          // 声の消え際：高さが続いている間だけ、ここまで有声のままにする
+constexpr float kTailStep = 1.f / 12.f;     // 続いているとみなす 1 フレームの動き（1 半音、log2 単位）
 constexpr int kMinVoiced = 4;    // これ未満の有声は無声にする
 constexpr int kMaxGap = 24;      // これ未満の無声の途切れは有声として補う
 constexpr float kJump = 4.f / 12.f;  // 4 半音（log2 単位）を超える跳びはならさない
@@ -45,7 +47,8 @@ PitchFrame PitchSmoother::push(const PitchFrame& raw) {
   const bool has = raw.f0Hz > 0.f;
   s.logF0 = has ? std::log2(raw.f0Hz) : 0.f;
   s.conf = has ? raw.confidence : 0.f;
-  state_ = state_ ? s.conf >= kExit : s.conf >= kEnter;
+  const bool follows = has && i > 0 && at(i - 1).v && std::abs(s.logF0 - at(i - 1).logF0) <= kTailStep;
+  state_ = state_ ? (s.conf >= kExit || (follows && s.conf >= kTailExit)) : s.conf >= kEnter;
   s.v = state_ && has;
   s.med = 0.f;
   ++n_;

@@ -84,3 +84,12 @@ TEST_CASE("smoother_keeps_fading_tail") {
   for (int i = 40; i < 60; ++i) { INFO("frame " << i); REQUIRE(out[i].f0Hz > 0.f); }
   REQUIRE(out[62].f0Hz == 0.f);
 }
+
+TEST_CASE("smoother_drops_unrelated_low_confidence") {
+  // 確信度が低く、高さも飛んでいるフレーム（子音など）は、消え際として扱わない
+  auto in = steady(40, 200);
+  for (float c : {0.30f, 0.25f, 0.20f}) for (int k = 0; k < 10; ++k) in.push_back(PitchFrame{1242.f, c, c});
+  for (int i = 0; i < 40; ++i) in.push_back(PitchFrame{});
+  auto out = run(in);
+  for (int i = 41; i < 70; ++i) { INFO("frame " << i); REQUIRE(out[i].f0Hz == 0.f); }
+}

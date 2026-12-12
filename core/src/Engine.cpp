@@ -7,6 +7,8 @@ namespace skulpit {
 
 namespace {
 float dbToGain(float db) { return std::pow(10.f, db / 20.f); }
+constexpr float kMaxRise = 2.f;  // 動かした音の電力の上限（元の音の 2 倍 = +3 dB）
+constexpr float kMaxPeakRise = 2.f;  // 動かした音の山の高さの上限（元の音の 2 倍 = +6 dB）
 constexpr int kSmootherLookahead = 28;  // 約 75 ms（48 kHz）
 } // namespace
 
@@ -60,6 +62,8 @@ void Engine::prepare(double sr, int maxBlock, int numChannels, const std::filesy
   }
   hops_.assign(kRing, HopInfo{});
   gateStep_ = static_cast<float>(1.0 / (0.010 * sr));  // 10 ms で切り替える
+  powCoef_ = static_cast<float>(1.0 - std::exp(-1.0 / (0.010 * sr)));  // 大きさを測る時定数 10 ms
+  peakRelease_ = static_cast<float>(std::exp(-1.0 / (0.030 * sr)));
   (void)maxBlock;
   reset();
 }
@@ -82,6 +86,8 @@ void Engine::reset() {
   hopCount_ = 0;
   gate_ = 0.f;
   heldRatio_ = 1.f;
+  heldHz_ = 0.f;
+  dryPow_ = shiftPow_ = dryPeak_ = shiftPeak_ = 0.f;
   lastFrame_ = {};
   lastTarget_ = 0.f;
 }
@@ -158,28 +164,40 @@ void Engine::processHop() {
 
   // 3. 全帯域をシフト。声の切れ目では直前の比率を保ち、余韻が元の高さに戻らないようにする
   const HopInfo& hs = hopAt(j);
-  if (hs.voiced) heldRatio_ = hs.ratio;
+  if (hs.voiced) {
+    heldRatio_ = hs.ratio;
+    heldHz_ = hs.srcHz;
+  }
   for (int c = 0; c < numCh_; ++c)
     for (int i = 0; i < kHop; ++i) delayed_[c][i] = audioDelay_d_[c].push(inFifo_[c][i], pitchLatency_);
   const float* in[2] = {delayed_[0].data(), delayed_[numCh_ - 1].data()};
   float* out[2] = {shifted_[0].data(), shifted_[numCh_ - 1].data()};
-  shifter_.process(in, out, heldRatio_, p.formantMode != FormantMode::None, p.formantShiftSemis, hs.srcHz);
+  shifter_.process(in, out, heldRatio_, p.formantMode != FormantMode::None, p.formantShiftSemis, heldHz_);
 
   // 4. 有声の度合いで、シフトした音と元の音（シフトの遅れに合わせたもの）を切り替える。
   //    いま出る音の時刻は、シフトに入れた音から shifter の遅れだけ前
   const HopInfo& ho = hopAt(j - shifter_.latencySamples() / kHop);
   const float gateTarget = ho.voiced ? 1.f : 0.f;
   const float gv = dbToGain(p.voiceGainDb);
-  float g = gate_;
-  for (int c = 0; c < numCh_; ++c) {
-    g = gate_;
-    for (int i = 0; i < kHop; ++i) {
-      g += std::clamp(gateTarget - g, -gateStep_, gateStep_);
-      const float dry = dryDelay_d_[c].push(delayed_[c][i], shifter_.latencySamples());
-      outFifo_[c][i] = g * gv * shifted_[c][i] + (1.f - g) * dry;
+  for (int i = 0; i < kHop; ++i) {
+    gate_ += std::clamp(gateTarget - gate_, -gateStep_, gateStep_);
+    float dry[2] = {0.f, 0.f}, pd = 0.f, ps = 0.f, kd = 0.f, ks = 0.f;
+    for (int c = 0; c < numCh_; ++c) {
+      dry[c] = dryDelay_d_[c].push(delayed_[c][i], shifter_.latencySamples());
+      pd += dry[c] * dry[c];
+      ps += shifted_[c][i] * shifted_[c][i];
+      kd = std::max(kd, std::abs(dry[c]));
+      ks = std::max(ks, std::abs(shifted_[c][i]));
     }
+    // 動かした音が、その瞬間の元の音より大きく膨らまないよう、電力と山の高さに上限をかける（L/R 共通）
+    dryPow_ += powCoef_ * (pd - dryPow_);
+    shiftPow_ += powCoef_ * (ps - shiftPow_);
+    dryPeak_ = std::max(kd, dryPeak_ * peakRelease_);
+    shiftPeak_ = std::max(ks, shiftPeak_ * peakRelease_);
+    float cap = shiftPow_ > kMaxRise * dryPow_ ? std::sqrt(kMaxRise * dryPow_ / shiftPow_) : 1.f;
+    if (cap * shiftPeak_ > kMaxPeakRise * dryPeak_) cap = kMaxPeakRise * dryPeak_ / shiftPeak_;
+    for (int c = 0; c < numCh_; ++c) outFifo_[c][i] = gate_ * gv * cap * shifted_[c][i] + (1.f - gate_) * dry[c];
   }
-  gate_ = g;
 }
 
 } // namespace skulpit

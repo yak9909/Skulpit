@@ -321,3 +321,27 @@ TEST_CASE("engine_fast_glide_keeps_target") {
     CHECK(sum / cnt > 0.93);
   }
 }
+
+TEST_CASE("engine_formant_keeps_level") {
+  // 高域の無い録音（11 kHz 標本化相当）の高い声を大きく下げても、補正が雑音を持ち上げて音量が跳ねない
+  const double sr = 44100;
+  std::vector<float> f0;
+  for (int ms = 0; ms < 900; ++ms) f0.push_back(ms < 400 ? 400.f : static_cast<float>(400 + 140 * std::sin((ms - 400) * 0.00628)));
+  const auto low = testsig::vowelContour(sr / 4, f0, {500, 1400, 2800});
+  std::vector<float> x(low.size() * 4);
+  for (size_t i = 0; i < x.size(); ++i) {
+    const float a = low[i / 4], b = low[std::min(i / 4 + 1, low.size() - 1)];
+    x[i] = std::clamp(8.f * (a + static_cast<float>(i % 4) * 0.25f * (b - a)), -0.9f, 0.9f);  // 振り切れた録音
+  }
+  Params p;
+  p.retuneMs = 0;
+  Engine e = makeEngine(sr, p, TargetSource::Fixed);
+  e.target().setFixedNote(53);
+  const int lat = e.latencySamples();
+  x.resize(x.size() + lat, 0.f);
+  const auto y = runEngine(e, x, 512);
+  float peak = 0;
+  for (float v : y) peak = std::max(peak, std::abs(v));
+  INFO("peak rise dB " << 20 * std::log10(peak / 0.9f));
+  CHECK(peak <= 0.9f * 2.01f);
+}

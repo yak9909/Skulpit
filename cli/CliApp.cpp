@@ -27,7 +27,7 @@ const char* kUsage =
     "  [--target sine|fixed|scale|midi] [--sine-center auto|<midi note>] [--sine-depth 12]\n"
     "  [--sine-period 4] [--note <midi note>] [--midi <file.mid>]\n"
     "  [--formant none|cepstrum|lpc|true] [--keep-inflection 0..1] [--voice-strength 0..1]\n"
-    "  [--block 512] [--model <onnx>]\n";
+    "  [--level <rms dB>] [--block 512] [--model <onnx>]\n";
 
 struct Wav { unsigned channels = 0; unsigned sr = 0; std::vector<float> data; };  // インターリーブ
 
@@ -199,8 +199,18 @@ int runCli(const std::vector<std::string>& args) {
   for (size_t i = 0; i < frames; ++i)
     for (unsigned c = 0; c < in.channels; ++c) out.data[i * in.channels + c] = ch[std::min<size_t>(c, ch.size() - 1)][i];
   // 元の素材が 0 dBFS 近くまで大きいと、補正後に 1.0 を超えて割れる。超えたら全体を下げる。
+  // --level <dB>：平均の大きさ（RMS）をそろえる。聞き比べで音量の差に引きずられないため
+  if (a.count("level")) {
+    double e = 0;
+    for (float v : out.data) e += static_cast<double>(v) * v;
+    const float g = std::pow(10.f, std::stof(a["level"]) / 20.f) / static_cast<float>(std::sqrt(e / out.data.size() + 1e-20));
+    for (float& v : out.data) v *= g;
+  }
   float peak = 0.f;
-  for (float v : out.data) peak = std::max(peak, std::abs(v));
+  size_t peakAt = 0;
+  for (size_t i = 0; i < out.data.size(); ++i)
+    if (std::abs(out.data[i]) > peak) { peak = std::abs(out.data[i]); peakAt = i; }
+  std::fprintf(stderr, "peak %.2f dBFS at %.3f s\n", 20 * std::log10(peak + 1e-9f), static_cast<double>(peakAt / out.channels) / out.sr);
   if (peak > 0.999f) {
     const float g = 0.98f / peak;
     for (float& v : out.data) v *= g;

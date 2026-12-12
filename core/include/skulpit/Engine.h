@@ -72,7 +72,8 @@ private:
   std::vector<HopInfo> hops_;
   HopInfo empty_{};
   float gate_ = 0.f, gateStep_ = 0.f;
-  float heldRatio_ = 1.f;
+  float heldRatio_ = 1.f, heldHz_ = 0.f;  // 直前の有声の値
+  float powCoef_ = 0.f, dryPow_ = 0.f, shiftPow_ = 0.f, peakRelease_ = 0.f, dryPeak_ = 0.f, shiftPeak_ = 0.f;
   PitchFrame lastFrame_{};
   float lastTarget_ = 0.f;
 };
