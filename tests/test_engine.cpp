@@ -263,6 +263,74 @@ TEST_CASE("engine_debug_cost", "[.debug]") {
 }
 
 namespace {
+// 150 Hz の母音 3 秒に、1 秒でノート 60、2 秒でノート 64 を鳴らす
+std::vector<float> renderNotes(int block) {
+  Params p;
+  p.retuneMs = 0;
+  p.noMidiMode = NoMidiMode::Bypass;
+  Engine e = makeEngine(48000, p, TargetSource::Midi);
+  auto x = testsig::vowel(48000, 150, 3.0);
+  x.resize(x.size() + static_cast<size_t>(e.latencySamples()), 0.f);
+  const int total = static_cast<int>(x.size());
+  for (int i = 0; i < total; i += block) {
+    const int n = std::min(block, total - i);
+    if (48000 >= i && 48000 < i + n) e.addEvent(48000 - i, {NoteEvent::Type::On, 60});
+    if (96000 >= i && 96000 < i + n) {
+      e.addEvent(96000 - i, {NoteEvent::Type::On, 64});
+      e.addEvent(96000 - i, {NoteEvent::Type::Off, 60});
+    }
+    float* ch[1] = {x.data() + i};
+    e.process(ch, 1, n);
+  }
+  return {x.begin() + e.latencySamples(), x.end()};
+}
+} // namespace
+
+TEST_CASE("engine_note_timing") {
+  // ノートは、検出の遅れに関係なく、音の中の同じ位置から効く
+  const auto x = testsig::vowel(48000, 150, 3.0);
+  const auto y = renderNotes(512);
+  CHECK(std::equal(x.begin(), x.begin() + 46560, y.begin()));  // 0.97 秒までは元のまま
+  for (int at : {50400, 72000, 84000}) {
+    const double f = testsig::estimateF0(y, 48000, at, 9600);
+    INFO("at " << at << " got " << f);
+    CHECK(std::abs(f - 261.63) <= 0.02 * 261.63);
+  }
+  for (int at : {98400, 120000, 130000}) {
+    const double f = testsig::estimateF0(y, 48000, at, 9600);
+    INFO("at " << at << " got " << f);
+    CHECK(std::abs(f - 329.63) <= 0.02 * 329.63);
+  }
+}
+
+TEST_CASE("engine_note_timing_block_invariant") {
+  const auto a = renderNotes(512);
+  CHECK(a == renderNotes(32));
+  CHECK(a == renderNotes(4096));
+}
+
+TEST_CASE("engine_event_overflow_safe") {
+  // 一度に大量の MIDI が来ても落ちず、最後の AllOff は必ず効く
+  Params p;
+  p.noMidiMode = NoMidiMode::Bypass;
+  Engine e = makeEngine(48000, p, TargetSource::Midi);
+  const auto x = testsig::vowel(48000, 150, 2.0);
+  auto y = x;
+  y.resize(x.size() + static_cast<size_t>(e.latencySamples()), 0.f);
+  long allocs = 0;
+  {
+    const AllocGuard g;
+    for (int i = 0; i < 4999; ++i) e.addEvent(i / 10, {NoteEvent::Type::On, i % 128});
+    e.addEvent(500, {NoteEvent::Type::AllOff});
+    float* ch[1] = {y.data()};
+    e.process(ch, 1, static_cast<int>(y.size()));
+    allocs = g.count();
+  }
+  CHECK(allocs == 0);
+  CHECK(std::equal(x.begin() + 4800, x.end() - 1000, y.begin() + e.latencySamples() + 4800));
+}
+
+namespace {
 // 信号 y の区間 [a, b) で、周波数 hz の成分の大きさ（Goertzel 法、窓なし）
 double toneEnergy(const std::vector<float>& y, size_t a, size_t b, double hz, double sr) {
   const double w = 2 * std::numbers::pi * hz / sr;

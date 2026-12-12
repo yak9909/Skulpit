@@ -158,12 +158,28 @@ void Engine::reset() {
   monoCount_ = 0;
   fifoPos_ = 0;
   hopCount_ = 0;
+  eventHead_ = eventTail_ = 0;
   gate_ = 0.f;
   heldRatio_ = 1.f;
   heldHz_ = 0.f;
   dryPow_ = shiftPow_ = dryPeak_ = shiftPeak_ = 0.f;
   lastFrame_ = {};
   lastTarget_ = 0.f;
+}
+
+void Engine::applyEvent(const NoteEvent& e) {
+  switch (e.type) {
+    case NoteEvent::Type::On: target_.noteOn(e.note); break;
+    case NoteEvent::Type::Off: target_.noteOff(e.note); break;
+    case NoteEvent::Type::AllOff: target_.allNotesOff(); break;
+    case NoteEvent::Type::Bend: target_.pitchBend(std::clamp(e.value, -1.f, 1.f)); break;
+  }
+}
+
+void Engine::addEvent(int sampleOffset, const NoteEvent& e) {
+  // いっぱいなら、いちばん古いものを早めに適用して空ける（捨てるとノートが鳴りっぱなしになる）
+  if (eventTail_ - eventHead_ == kEvents) applyEvent(events_[static_cast<size_t>(eventHead_++ % kEvents)].event);
+  events_[static_cast<size_t>(eventTail_++ % kEvents)] = {hopCount_ * kHop + fifoPos_ + sampleOffset, e};
 }
 
 void Engine::process(float* const* channels, int numChannels, int numSamples) {
@@ -350,6 +366,12 @@ void Engine::processHop() {
   if (j >= 0) {
     HopInfo h;
     pf = extendEdge(pf, j, h.lowOnly);
+    while (eventHead_ < eventTail_) {  // この hop の中心までに起きた出来事
+      const TimedEvent& t = events_[static_cast<size_t>(eventHead_ % kEvents)];
+      if (t.time > j * kHop + kHop / 2) break;
+      applyEvent(t.event);
+      ++eventHead_;
+    }
     h.srcHz = pf.f0Hz;
     h.targetHz = target_.next(pf.f0Hz, p);
     h.voiced = pf.f0Hz > 0.f && h.targetHz > 0.f;  // 目標が無い（Bypass）声は、元の音のまま通す

@@ -17,6 +17,14 @@ enum class ShiftMode { Stretch, Psola, World };
 enum class NoMidiMode { Scale, Bypass };
 enum class TargetSource { Midi, Scale, Sine, Fixed };
 
+// MIDI の出来事。value はピッチベンドの量（-1..1）
+struct NoteEvent {
+  enum class Type { On, Off, AllOff, Bend };
+  Type type = Type::AllOff;
+  int note = 0;
+  float value = 0.f;
+};
+
 // シフト部品に渡す、ある時刻の指示
 struct ShiftControl {
   float ratio = 1.f;          // 高さの比率

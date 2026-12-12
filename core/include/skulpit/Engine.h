@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <array>
 #include <filesystem>
 #include <vector>
 
@@ -25,6 +26,9 @@ public:
   void reset();
   void setParams(const Params& p) { params_ = p; }
   TargetPitch& target() { return target_; }
+  // 次の process の先頭から sampleOffset サンプル目の出来事を渡す。process の前に、時刻の順に呼ぶ。
+  // 音のその位置に効くよう、検出の遅れに合わせて中で待たせる
+  void addEvent(int sampleOffset, const NoteEvent& e);
   void process(float* const* channels, int numChannels, int numSamples);
   int latencySamples() const { return latency_; }
   int pitchLatencySamples() const { return pitchLatency_; }
@@ -69,6 +73,7 @@ private:
   struct HopPower { float all = 0.f, low = 0.f, high = 0.f; };
 
   void processHop();
+  void applyEvent(const NoteEvent& e);
   void shiftHop(const HopInfo& now);
   void resetShifter(ShiftMode mode);
   void runShifter(ShiftMode mode, float* const* out, const HopInfo& now);
@@ -96,6 +101,11 @@ private:
   int yinDelay_ = 0;  // YIN に渡す音を遅らせる量（AI の検出と遅れをそろえるため）
   int detLatency_ = 0, pitchLatency_ = 0, shiftLatency_ = 0, latency_ = 0;  // shiftLatency_ はどの方式でも同じ
   int64_t hopCount_ = 0;
+  // 目標を決める時刻を待っている MIDI の出来事（時刻は入力のサンプル番号）
+  struct TimedEvent { int64_t time = 0; NoteEvent event; };
+  static constexpr int kEvents = 2048;
+  std::array<TimedEvent, kEvents> events_{};
+  int64_t eventHead_ = 0, eventTail_ = 0;  // 次に適用する番号と、次に入れる番号
   // バッファ
   int fifoPos_ = 0;
   std::vector<std::vector<float>> inFifo_, outFifo_, delayed_, shifted_, shiftedNext_;

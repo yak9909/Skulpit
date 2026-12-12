@@ -59,7 +59,7 @@ bool writeWav16(const std::string& path, const Wav& w) {
 // 実行ファイルと同じ場所の swift_f0.onnx
 std::filesystem::path defaultModel() { return moduleFolder() / "swift_f0.onnx"; }
 
-// Engine に通す。notes があれば、検出の遅れの分だけ遅らせて渡す。
+// Engine に通す
 std::vector<std::vector<float>> render(const Wav& in, const Params& p, TargetSource src, float fixedNote,
                                        float sineCenter, float sineDepth, float sinePeriod,
                                        const std::vector<MidiNoteEvent>& notes, int block,
@@ -81,12 +81,11 @@ std::vector<std::vector<float>> render(const Wav& in, const Params& p, TargetSou
   size_t nextNote = 0;
   for (size_t pos = 0; pos < total; pos += block) {
     const int n = static_cast<int>(std::min<size_t>(block, total - pos));
-    // 目標は、入力から pitchLatency だけ前の時刻のフレームで計算される
-    const double frameSec = (static_cast<double>(pos) - e.pitchLatencySamples()) / in.sr;
-    while (nextNote < notes.size() && notes[nextNote].timeSec <= frameSec) {
-      if (notes[nextNote].on) e.target().noteOn(notes[nextNote].note);
-      else e.target().noteOff(notes[nextNote].note);
-      ++nextNote;
+    for (; nextNote < notes.size(); ++nextNote) {
+      const double at = notes[nextNote].timeSec * in.sr;
+      if (at >= static_cast<double>(pos + n)) break;
+      e.addEvent(static_cast<int>(at - static_cast<double>(pos)),
+                 {notes[nextNote].on ? NoteEvent::Type::On : NoteEvent::Type::Off, notes[nextNote].note});
     }
     float* ptrs[2] = {ch[0].data() + pos, ch[nc - 1].data() + pos};
     e.process(ptrs, nc, n);
