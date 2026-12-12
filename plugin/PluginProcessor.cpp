@@ -71,11 +71,11 @@ void SkulpitProcessor::run(juce::AudioBuffer<float>& audio, const juce::MidiBuff
   bool playing = wasPlaying_;
   if (auto* head = getPlayHead())
     if (const auto position = head->getPosition()) playing = position->getIsPlaying();
+  engine_.setWaitForDetector(isNonRealtime());  // 消す処理も、この設定に従う
   if (resetWanted_.exchange(false) || (playing && !wasPlaying_)) restart();
   wasPlaying_ = playing;
 
   engine_.setParams(readParams(state));
-  engine_.setWaitForDetector(isNonRealtime());
   for (const auto m : midi) pass(engine_, m);
 
   const float bypassTo = bypassed ? 1.f : 0.f;

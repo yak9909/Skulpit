@@ -10,13 +10,15 @@
 
 ## ビルド
 
-Windows、Visual Studio 2022（Build Tools 可）、CMake 3.25 以上。依存（Catch2、dr_libs、ONNX Runtime、Signalsmith Stretch）は CMake が取ってきます。
+Windows、Visual Studio 2022（Build Tools 可）、CMake 3.25 以上。依存（Catch2、dr_libs、ONNX Runtime、Signalsmith Stretch、JUCE）は CMake が取ってきます。
 
 ```sh
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
+
+プラグインは `build/plugin/Skulpit_artefacts/Release/VST3/Skulpit.vst3` にできます。入れ方と、REAPER・FL Studio での MIDI のつなぎ方は [tools/使い方.txt](tools/使い方.txt) にあります。`pwsh tools/package.ps1` で配布用の zip を作れます。プラグインが要らなければ `-DSKULPIT_BUILD_PLUGIN=OFF` を付けると JUCE を取ってきません。
 
 ## コマンドラインツール（skulpit-cli）
 

@@ -131,6 +131,24 @@ TEST_CASE("plugin_restart_clears_old_audio") {
   }
 }
 
+TEST_CASE("plugin_start_after_idle_matches_fresh") {
+  // 止まっている間に無音が流れていても（REAPER の動き）、再生を始めれば、開いた直後と同じ結果になる
+  const auto x = voice(2.0);
+  Rig fresh(1024);
+  const auto y = fresh.play(x);
+  for (const bool prepareAgain : {false, true}) {
+    Rig r(1024);
+    r.p.setNonRealtime(false);
+    r.head.playing = false;
+    r.play(std::vector<float>(1024 * 75, 0.f));
+    r.p.setNonRealtime(true);
+    if (prepareAgain) r.p.prepareToPlay(kSr, 1024);
+    r.head.playing = true;
+    INFO("prepared again " << prepareAgain);
+    CHECK(r.play(x) == y);
+  }
+}
+
 TEST_CASE("plugin_bypass_is_delayed_input") {
   Rig r;
   const auto x = voice(3.0);
