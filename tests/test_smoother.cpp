@@ -74,3 +74,13 @@ TEST_CASE("smoother_short_blip_is_unvoiced") {
   auto out = run(in);
   for (auto& f : out) REQUIRE(f.f0Hz == 0.f);
 }
+
+TEST_CASE("smoother_keeps_fading_tail") {
+  // 声の消え際は確信度が下がっていくが、高さが続いている間は声のままにする（素材 test_A の 2.04〜2.07 秒の値）
+  auto in = steady(40, 200);
+  for (float c : {0.65f, 0.52f, 0.37f, 0.30f, 0.20f}) for (int k = 0; k < 4; ++k) in.push_back(PitchFrame{150.f, c, c});
+  for (int i = 0; i < 60; ++i) in.push_back(PitchFrame{});
+  auto out = run(in);
+  for (int i = 40; i < 60; ++i) { INFO("frame " << i); REQUIRE(out[i].f0Hz > 0.f); }
+  REQUIRE(out[62].f0Hz == 0.f);
+}

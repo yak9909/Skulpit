@@ -6,7 +6,7 @@
 namespace skulpit {
 
 namespace {
-constexpr float kEnter = 0.5f, kExit = 0.35f;
+constexpr float kEnter = 0.5f, kExit = 0.15f;  // 消え際は確信度が下がるので、出る基準を低くする
 constexpr int kMinVoiced = 4;    // これ未満の有声は無声にする
 constexpr int kMaxGap = 24;      // これ未満の無声の途切れは有声として補う
 constexpr float kJump = 4.f / 12.f;  // 4 半音（log2 単位）を超える跳びはならさない
