@@ -8,7 +8,6 @@ namespace skulpit {
 namespace {
 float dbToGain(float db) { return std::pow(10.f, db / 20.f); }
 constexpr int kSmootherLookahead = 28;  // 約 75 ms（48 kHz）
-constexpr double kShiftAlignSec = 0.056;  // 比率が当たる時刻の補正（48 kHz の engine_sine_target で 21 hop と測った値）
 } // namespace
 
 const Engine::HopInfo& Engine::hopAt(long k) const {
@@ -43,7 +42,6 @@ void Engine::prepare(double sr, int maxBlock, int numChannels, const std::filesy
   // Signalsmith は入力から inputLatency 遅れた時刻の音に比率を当てる。
   // その時刻の F0 が分かっているよう、シフトに入れる音を (pitchLatency - inputLatency) だけ遅らせる。
   shiftIn_ = shifter_.inputLatencySamples();
-  shiftAlign_ = std::min(static_cast<int>(std::lround(kShiftAlignSec * sr / kHop)), shiftIn_ / kHop);
   shiftOut_ = shiftLatency - shiftIn_;
   audioDelay_ = std::max(0, pitchLatency_ - shiftIn_);
   latency_ = kHop + audioDelay_ + shiftLatency;
@@ -161,8 +159,8 @@ void Engine::processHop() {
     lastTarget_ = h.targetHz;
   }
 
-  // 3. 全帯域をシフト（シフトに入る音の時刻 = hop j - shiftIn/kHop。その時刻の比率を使う）
-  const HopInfo& hs = hopAt(j - shiftIn_ / kHop + shiftAlign_);
+  // 3. 全帯域をシフト（shiftIn だけ先の音まで入れてあるので、窓の中心の時刻がちょうど hop j になる）
+  const HopInfo& hs = hopAt(j);
   for (int c = 0; c < numCh_; ++c)
     for (int i = 0; i < kHop; ++i) delayed_[c][i] = audioDelay_d_[c].push(inFifo_[c][i], audioDelay_);
   float* in[2] = {delayed_[0].data(), delayed_[numCh_ - 1].data()};
@@ -170,8 +168,9 @@ void Engine::processHop() {
   shifter_.process(in, out, numCh_, kHop, hs.voiced ? hs.ratio : 1.f, p.formantMode != FormantMode::None,
                    p.formantShiftSemis);
 
-  // 4. 有声の度合いで、シフトした音と元の音（シフトの遅れに合わせたもの）を切り替える
-  const HopInfo& ho = hopAt(j - (shiftIn_ + shiftOut_) / kHop);
+  // 4. 有声の度合いで、シフトした音と元の音（シフトの遅れに合わせたもの）を切り替える。
+  //    いま出る音の時刻は、窓の中心から shiftOut だけ前
+  const HopInfo& ho = hopAt(j - shiftOut_ / kHop);
   const float gateTarget = ho.voiced ? 1.f : 0.f;
   const float gv = dbToGain(p.voiceGainDb);
   float g = gate_;

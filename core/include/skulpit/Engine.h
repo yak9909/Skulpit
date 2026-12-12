@@ -61,7 +61,6 @@ private:
   TargetPitch target_;
   StretchShifter shifter_;
   // 遅れ（サンプル）
-  int shiftAlign_ = 0;  // 比率を当てる時刻の補正（hop）
   int detLatency_ = 0, pitchLatency_ = 0, audioDelay_ = 0, shiftIn_ = 0, shiftOut_ = 0, latency_ = 0;
   long hopCount_ = 0;
   // バッファ

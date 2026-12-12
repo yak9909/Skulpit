@@ -250,3 +250,34 @@ TEST_CASE("engine_voicing_crossfade_no_double") {
   INFO("noise correlation " << xy / std::sqrt(xx * yy));
   REQUIRE(xy / std::sqrt(xx * yy) > 0.99);
 }
+
+TEST_CASE("engine_gate_timing_at_boundaries") {
+  // 切り替えの時刻が音とそろっていること。雑音→母音の直後に元の声が漏れず、母音→雑音の直後は元の雑音に戻る
+  for (double sr : {44100.0, 48000.0, 96000.0}) {
+    auto v = testsig::vowel(sr, 160, 0.6);
+    auto nz = testsig::whiteNoise(static_cast<int>(v.size()), 0.05f, 21);
+    std::vector<float> x = v;
+    x.insert(x.end(), nz.begin(), nz.end());
+    x.insert(x.end(), v.begin(), v.end());
+    Params p;
+    p.retuneMs = 0;
+    p.formantMode = FormantMode::None;
+    Engine e = makeEngine(sr, p, TargetSource::Fixed);
+    e.target().setFixedNote(67);
+    const int lat = e.latencySamples();
+    x.resize(x.size() + lat, 0.f);
+    const auto y = runEngine(e, x, 512);
+    auto corr = [&](double from, double to) {
+      double xy = 0, xx = 0, yy = 0;
+      for (size_t i = static_cast<size_t>(from * sr); i < static_cast<size_t>(to * sr); ++i) {
+        xy += x[i] * y[i + lat]; xx += x[i] * x[i]; yy += y[i + lat] * y[i + lat];
+      }
+      return xy / std::sqrt(xx * yy);
+    };
+    const double onset = corr(1.2 + 0.020, 1.2 + 0.060);   // 母音の頭：元の声と似ていてはいけない
+    const double offset = corr(0.6 + 0.030, 0.6 + 0.070);  // 雑音の頭：元の雑音のまま
+    INFO("sr " << sr << " onset corr " << onset << " offset corr " << offset);
+    CHECK(std::abs(onset) < 0.3);
+    CHECK(offset > 0.95);
+  }
+}
