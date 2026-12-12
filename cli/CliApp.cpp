@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <map>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -65,9 +66,10 @@ std::vector<std::vector<float>> render(const Wav& in, const Params& p, TargetSou
                                        float sineCenter, float sineDepth, float sinePeriod,
                                        const std::vector<MidiNoteEvent>& notes, int block,
                                        const std::filesystem::path& model, std::vector<float>* detected,
-                                       std::FILE* csv = nullptr) {
+                                       const LatencyProfile& profile, std::FILE* csv = nullptr) {
   const int nc = static_cast<int>(std::min(in.channels, 2u));
   Engine e;
+  e.setProfile(profile);
   e.prepare(in.sr, block, nc, model);
   e.setParams(p);
   e.target().setSource(src);
@@ -75,6 +77,7 @@ std::vector<std::vector<float>> render(const Wav& in, const Params& p, TargetSou
   e.target().setSine(sineCenter, sineDepth, sinePeriod);
   const size_t frames = in.data.size() / in.channels;
   const int lat = e.latencySamples();
+  std::fprintf(stderr, "latency %.0f ms\n", 1000.0 * lat / in.sr);
   const size_t total = frames + lat;
   std::vector<std::vector<float>> ch(nc, std::vector<float>(total, 0.f));
   for (size_t i = 0; i < frames; ++i)
@@ -155,6 +158,23 @@ int runCli(const std::vector<std::string>& args) {
     return writeWav16(a["out"], out) ? 0 : 1;
   }
 
+  const std::string latency = get("latency", "quality");
+  if (latency != "quality" && latency != "low" && latency != "live") { std::fputs(kUsage, stderr); return 2; }
+  LatencyProfile profile = profileFor(latency == "low" ? LatencyMode::Low : latency == "live" ? LatencyMode::Live : LatencyMode::Quality);
+  // 調整用：--tune "batch=2,right=5" のように、先読みの長さを上書きする
+  std::stringstream tune(get("tune", ""));
+  for (std::string kv; std::getline(tune, kv, ',');) {
+    const size_t eq = kv.find('=');
+    if (eq == std::string::npos) continue;
+    const std::string key = kv.substr(0, eq);
+    const double v = std::stod(kv.substr(eq + 1));
+    auto n = [&](const char* name, auto& field) { if (key == name) field = static_cast<std::decay_t<decltype(field)>>(v); };
+    n("model", profile.model); n("batch", profile.batch); n("right", profile.right); n("look", profile.look); n("widen", profile.widen);
+    n("slack", profile.slackSec); n("yinlook", profile.yinLookSec); n("smooth", profile.smootherLook); n("gap", profile.maxGap);
+    n("minvoiced", profile.minVoiced); n("stretch", profile.stretch); n("world", profile.world); n("shift", profile.shiftSec);
+    n("anchor", profile.anchorSec);
+  }
+
   const std::string target = get("target", "sine");
   TargetSource src = target == "fixed" ? TargetSource::Fixed : target == "scale" ? TargetSource::Scale
                    : target == "midi" ? TargetSource::Midi : TargetSource::Sine;
@@ -173,7 +193,7 @@ int runCli(const std::vector<std::string>& args) {
     Params bypass = p;
     bypass.noMidiMode = NoMidiMode::Bypass;
     std::vector<float> f0;
-    render(in, bypass, TargetSource::Midi, 60, 60, 0, 4, {}, block, model, &f0);
+    render(in, bypass, TargetSource::Midi, 60, 60, 0, 4, {}, block, model, &f0, {});
     if (!f0.empty()) {
       std::nth_element(f0.begin(), f0.begin() + f0.size() / 2, f0.end());
       sineCenter = std::round(hzToMidi(f0[f0.size() / 2]));
@@ -185,7 +205,7 @@ int runCli(const std::vector<std::string>& args) {
 
   std::FILE* csv = a.count("f0-csv") ? std::fopen(a["f0-csv"].c_str(), "w") : nullptr;
   if (csv) std::fputs("time_sec,f0_hz,voiced,target_hz,low_only\n", csv);
-  auto ch = render(in, p, src, fixedNote, sineCenter, sineDepth, sinePeriod, notes, block, model, nullptr, csv);
+  auto ch = render(in, p, src, fixedNote, sineCenter, sineDepth, sinePeriod, notes, block, model, nullptr, profile, csv);
   if (csv) std::fclose(csv);
   Wav out;
   out.channels = in.channels;

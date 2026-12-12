@@ -15,8 +15,10 @@ class PsolaShifter {
 public:
   static constexpr float kMinHz = 60.f, kMaxHz = 1000.f;
 
-  // latency：出力の遅れ（サンプル）。minLatency(sr) 以上にすること
-  void prepare(double sr, int numChannels, int latency);
+  // latency：出力の遅れ（サンプル）。minLatency(sr) 以上なら、どんな声でも先の音が足りる。
+  // それより短いと、低い声や声の頭では、少し前の周期の音を使い回す。
+  // anchorSec：声の頭で、波の基準の位置を決めるまでに待つ長さ
+  void prepare(double sr, int numChannels, int latency, double anchorSec = 0.10);
   void reset();
   // ちょうど kHop サンプル。control は in の時刻のもの
   void process(const float* const* in, float* const* out, const ShiftControl& control);
@@ -40,7 +42,7 @@ private:
   void synthesize();
   void addGrain(double at, double source, double radius, double stretch, float gain);
 
-  double sr_ = 48000;
+  double sr_ = 48000, anchorSec_ = 0.10;
   int channels_ = 1, latency_ = 0, guard_ = 0;
   size_t mask_ = 0;
   std::vector<std::vector<float>> in_, out_;
@@ -52,6 +54,7 @@ private:
   std::vector<Segment> segments_;
   int64_t hopCount_ = 0, segmentCount_ = 0, trackSeg_ = 0, markCount_ = 0, synthSeg_ = 0, synthMark_ = 0;
   bool tracking_ = false, placing_ = false;
+  bool tight_ = false;  // 遅れが minLatency より短い
   double last_ = 0.0, next_ = 0.0;
 };
 

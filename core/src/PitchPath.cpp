@@ -95,14 +95,15 @@ float PitchPath::push(const float* logits, float confidence, float levelDb, floa
   const float top = next_[state];
   for (int s = 0; s <= U; ++s) score_[s] = next_[s] - top;
 
-  // kLook フレーム前までさかのぼって確定する
-  const long t = n_ - kLook;
+  // look_ フレーム前までさかのぼって確定する
+  const long t = n_ - look_;
   ++n_;
   float cur = 0.f;
   if (t >= 0) {
     for (long k = n_ - 1; k > t; --k) state = at(k).back[state];
     cur = hzAt(t, state);
   }
+  if (!widen_) return cur;
   // 1 つ前のフレームを返す。声の端では、音量があってサ行でなければ 1 フレーム広げる
   float out = out1_;
   if (out == 0.f && t >= 1 && at(t - 1).nearVoice) out = out2_ > 0.f ? out2_ : cur;

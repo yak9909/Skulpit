@@ -12,7 +12,9 @@ namespace skulpit {
 // F0：対数で 5 フレームの中央値のあと前後 3 フレームの平均。4 半音を超える跳びはならさない。
 class PitchSmoother {
 public:
-  void prepare(int lookaheadFrames = 28);
+  // maxGap：これ未満の無声の途切れを補う。minVoiced：これ未満の有声は無声にする。
+  // 先読みが短いと、途切れを補えるのは先読みの中に続きが見えたときだけになる
+  void prepare(int lookaheadFrames = 28, int maxGap = 24, int minVoiced = 4);
   void reset();
   PitchFrame push(const PitchFrame& raw);  // lookaheadFrames 前のフレームを返す
   int latencyFrames() const { return L_; }
@@ -24,7 +26,7 @@ private:
   struct Slot { float logF0 = 0.f; float conf = 0.f; bool v = false; float med = 0.f; };
   Slot& at(long i) { return ring_[static_cast<size_t>(((i % kRing) + kRing) % kRing)]; }
   bool voicedFinal(long t);
-  int L_ = 28;
+  int L_ = 28, maxGap_ = 24, minVoiced_ = 4;
   long n_ = 0;  // 入ったフレームの数
   bool state_ = false, bridged_ = false;
   std::vector<Slot> ring_;

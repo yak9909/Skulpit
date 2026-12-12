@@ -19,7 +19,6 @@ constexpr float kHissShare = 0.5f;     // 3 kHz より上の割合がこれを�
 constexpr float kHissMismatch = 0.65f, kHissStrength = 0.5f;  // 強さ 0.5 のときの値と、強さによる動き。 高域の大きさの動きに、声の周期がこれ以上合わなければサ行などの雑音
 constexpr double kSplitHz = 3000.0;    // 低域だけ動かすときの境目
 constexpr int kWarmLatencies = 2;       // 方式を替えるとき、新しいほうを裏で動かす長さ（シフトの遅れの何倍か）
-constexpr int kSmootherLookahead = 28;  // 約 75 ms（48 kHz）
 } // namespace
 
 void Engine::Biquad::design(double hz, double sr, bool high) {
@@ -39,16 +38,17 @@ const Engine::HopInfo& Engine::hopAt(int64_t k) const {
 void Engine::prepare(double sr, int maxBlock, int numChannels, const std::filesystem::path& modelPath) {
   sr_ = sr;
   numCh_ = std::clamp(numChannels, 1, 2);
-  useOnnx_ = !modelPath.empty() && onnx_.load(modelPath);
+  useOnnx_ = profile_.model && !modelPath.empty() && onnx_.load(modelPath);
   yin_.prepare(sr);
   refiner_.prepare(sr);
   // YIN は、モデルが無いときと、推論が途中で失敗したときに使う
   const double d = (yin_.frameLength() / 2.0 - kHop / 2.0) / kHop;
-  const int lookahead = static_cast<int>(std::ceil(0.06 * sr / kHop));
+  const int lookahead = static_cast<int>(std::ceil(profile_.yinLookSec * sr / kHop));
   tracker_.prepare(lookahead, 5);
   detLatency_ = (std::max(0, static_cast<int>(std::lround(d))) + lookahead) * kHop;
   yinDelay_ = 0;
   if (useOnnx_) {
+    onnx_.setProfile(profile_);
     onnx_.prepare(sr);
     useOnnx_ = onnx_.loaded();
   }
@@ -57,15 +57,20 @@ void Engine::prepare(double sr, int maxBlock, int numChannels, const std::filesy
     detLatency_ = onnx_.latencySamples();
   }
   yinDelay_d_.init(yinDelay_);
-  smoother_.prepare(kSmootherLookahead);
+  smoother_.prepare(profile_.smootherLook, profile_.maxGap, profile_.minVoiced);
   pitchLatency_ = detLatency_ + smoother_.latencyFrames() * kHop;
   target_.prepare(sr, kHop);
 
-  // 遅れは長いほう（Stretch）にそろえる。方式を切り替えても遅れは変わらない
-  stretch_.prepare(sr, numCh_);
-  shiftLatency_ = stretch_.latencySamples();
-  psola_.prepare(sr, numCh_, shiftLatency_);
-  world_.prepare(sr, numCh_, shiftLatency_);
+  // 遅れは、使える方式の中で最も長いものにそろえる。方式を切り替えても遅れは変わらない
+  shiftLatency_ = static_cast<int>(std::ceil(profile_.shiftSec * sr / kHop)) * kHop;
+  if (profile_.stretch) {
+    stretch_.prepare(sr, numCh_);
+    shiftLatency_ = std::max(shiftLatency_, stretch_.latencySamples());
+  }
+  if (profile_.world) shiftLatency_ = std::max(shiftLatency_, WorldShifter::minLatency(sr));
+  psola_.prepare(sr, numCh_, shiftLatency_, profile_.anchorSec);
+  if (profile_.world) world_.prepare(sr, numCh_, shiftLatency_);
+  shiftLatency_ = psola_.latencySamples();
   // シフトには、F0 が分かっている時刻の音を、その時刻の比率と一緒に入れる
   firHalf_ = static_cast<int>(std::lround(sr * 1.5e-3));
   fir_.resize(2 * firHalf_ + 1);
@@ -133,8 +138,10 @@ void Engine::reset() {
   tracker_.reset();
   smoother_.reset();
   target_.reset();
-  for (ShiftMode m : {ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World}) resetShifter(m);
-  mode_ = params_.shiftMode;
+  if (profile_.stretch) resetShifter(ShiftMode::Stretch);
+  if (profile_.world) resetShifter(ShiftMode::World);
+  resetShifter(ShiftMode::Psola);
+  mode_ = wantedMode();
   warmHops_ = 0;
   modeFade_ = 0.f;
   for (auto& d : audioDelay_d_) d.clear();
@@ -210,11 +217,12 @@ PitchFrame Engine::extendEdge(PitchFrame pf, int64_t j, bool& lowOnly) {
   if (j < 4) return pf;
   const size_t mask = power_.size() - 1;
   HopPower w;
-  for (int64_t k = j - 3; k <= j + 3; ++k) {
+  for (int64_t k = j - 3; k <= std::min(j + 3, hopCount_ - 1); ++k) {
     const HopPower& q = power_[static_cast<size_t>(k) & mask];
     w.all += q.all; w.low += q.low; w.high += q.high;
   }
-  const int64_t start = j * kHop + kHop / 2 - refiner_.frameLength() / 2;
+  // フレームの中心に合わせる。遅れが短くて先の音がまだ無いときは、届いている所まで前にずらす
+  const int64_t start = std::min<int64_t>(j * kHop + kHop / 2 - refiner_.frameLength() / 2, monoCount_ - refiner_.frameLength());
   // ring の、フレームの中心に合わせた所を、hz の近くの周期で調べる
   auto periodic = [&](const std::vector<float>& ring, float hz, float& miss) {
     for (int k = 0; k < refiner_.frameLength(); ++k)
@@ -256,6 +264,12 @@ PitchFrame Engine::extendEdge(PitchFrame pf, int64_t j, bool& lowOnly) {
   return pf;
 }
 
+ShiftMode Engine::wantedMode() const {
+  const ShiftMode m = params_.shiftMode;
+  if ((m == ShiftMode::Stretch && !profile_.stretch) || (m == ShiftMode::World && !profile_.world)) return ShiftMode::Psola;
+  return m;
+}
+
 void Engine::resetShifter(ShiftMode mode) {
   switch (mode) {
     case ShiftMode::Stretch: stretch_.reset(); break;
@@ -287,12 +301,13 @@ void Engine::runShifter(ShiftMode mode, float* const* out, const HopInfo& now) {
 // それから 10 ms で移る（声が途切れないように）
 void Engine::shiftHop(const HopInfo& now) {
   float* out[2] = {shifted_[0].data(), shifted_[numCh_ - 1].data()};
-  if (hopCount_ == 1) mode_ = params_.shiftMode;  // 最初の音の前なら、そのまま替える
+  const ShiftMode wanted = wantedMode();
+  if (hopCount_ == 1) mode_ = wanted;  // 最初の音の前なら、そのまま替える
   runShifter(mode_, out, now);
-  if (modeFade_ <= 0.f && params_.shiftMode != (warmHops_ > 0 ? nextMode_ : mode_)) {
+  if (modeFade_ <= 0.f && wanted != (warmHops_ > 0 ? nextMode_ : mode_)) {
     warmHops_ = 0;
-    if (params_.shiftMode != mode_) {
-      nextMode_ = params_.shiftMode;
+    if (wanted != mode_) {
+      nextMode_ = wanted;
       resetShifter(nextMode_);
       warmHops_ = 1;
     }
@@ -350,7 +365,7 @@ void Engine::processHop() {
     if (raw.f0Hz > 0.f) {
       // 検出したフレーム（detLatency 前の hop）の中心に合わせた音で、近くだけを細かく測り直す
       const int64_t center = monoCount_ - detLatency_ - kHop / 2;
-      const int64_t start = center - refiner_.frameLength() / 2;
+      const int64_t start = std::min<int64_t>(center - refiner_.frameLength() / 2, monoCount_ - refiner_.frameLength());
       if (start >= 0) {
         for (int k = 0; k < refiner_.frameLength(); ++k)
           refineFrame_[k] = monoRing_[static_cast<size_t>(start + k) & (monoRing_.size() - 1)];

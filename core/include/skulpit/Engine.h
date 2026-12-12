@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "skulpit/HistoryFifo.h"
+#include "skulpit/LatencyProfile.h"
 #include "skulpit/OnnxDetector.h"
 #include "skulpit/PitchRefiner.h"
 #include "skulpit/PitchSmoother.h"
@@ -24,6 +25,8 @@ namespace skulpit {
 // 任意のブロック長で処理し、遅れは prepare 後は固定。
 class Engine {
 public:
+  void setProfile(const LatencyProfile& p) { profile_ = p; }  // 次の prepare から効く
+  const LatencyProfile& profile() const { return profile_; }
   void prepare(double sr, int maxBlock, int numChannels, const std::filesystem::path& modelPath = {});
   void reset();
   void setParams(const Params& p) { params_ = p; }
@@ -86,6 +89,8 @@ private:
   double sr_ = 48000;
   int numCh_ = 1;
   Params params_;
+  LatencyProfile profile_;
+  ShiftMode wantedMode() const;  // 選ばれた方式。いまの遅れの設定で使えなければ PSOLA
   bool useOnnx_ = false;
   bool detectorStale_ = false;  // 検出器をまだ消せていない（推論の最中だった）。消せるまで、声は無いとみなす
   OnnxDetector onnx_;

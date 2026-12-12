@@ -7,7 +7,7 @@
 namespace skulpit {
 
 namespace {
-constexpr double kAnchorSec = 0.10;   // 区間の頭で、最初の印を決めるまでに待つ長さ
+constexpr double kAnchorSec = 0.10;   // 区間の頭で、最初の印を決めるまでに待つ長さの標準（最大）
 constexpr double kExtendSec = 0.015;  // 声の端の外まで並べ続ける長さ（切り替えの間に音が欠けないように）
 constexpr double kSearch = 0.12;      // 次の印を探す幅（周期に対する割合）
 constexpr double kMinRatio = 0.25, kMaxRatio = 4.0;
@@ -18,10 +18,12 @@ int PsolaShifter::minLatency(double sr) {
   return static_cast<int>(std::ceil(sr * (kAnchorSec + kExtendSec + 8.0 / kMinHz))) + 4 * kHop;
 }
 
-void PsolaShifter::prepare(double sr, int numChannels, int latency) {
+void PsolaShifter::prepare(double sr, int numChannels, int latency, double anchorSec) {
   sr_ = sr;
+  anchorSec_ = std::clamp(anchorSec, 0.0, kAnchorSec);
   channels_ = std::clamp(numChannels, 1, 2);
-  latency_ = std::max(latency, minLatency(sr));
+  latency_ = std::max(latency, 4 * kHop);
+  tight_ = latency_ < minLatency(sr);
   guard_ = static_cast<int>(std::ceil(sr / kMinHz * 4.0)) + 8;  // 1 つの粒の片側の最大の長さ
   size_t n = 1;
   while (n < static_cast<size_t>(latency_ + 4 * guard_ + 4 * kHop)) n <<= 1;
@@ -94,9 +96,9 @@ bool PsolaShifter::startSegment() {
   const double begin = static_cast<double>(s.first * kHop), now = static_cast<double>(hopCount_ * kHop);
   const bool ended = s.last >= 0;
   const double end = ended ? static_cast<double>((s.last + 1) * kHop) : now;
-  const double margin = 1.7 * sr_ / kMinHz;
-  if (!ended && now - begin < kAnchorSec * sr_ + margin) return false;
-  const double stop = std::min(end, begin + kAnchorSec * sr_);
+  const double margin = 1.7 * (anchorSec_ < kAnchorSec ? period(trackSeg_, begin) : sr_ / kMinHz);
+  if (!ended && now - begin < anchorSec_ * sr_ + margin) return false;
+  const double stop = std::min(end, begin + std::max(anchorSec_ * sr_, 1.0));
   double bestE = -1, centre = begin;
   for (double t = begin; t < stop; t += kHop) {
     const int half = static_cast<int>(0.01 * sr_);
@@ -200,11 +202,16 @@ void PsolaShifter::synthesize() {
     }
     if (next_ > outEnd + guard_) return;
     const Hop& h = inside(synthSeg_, next_);
+    const double now = static_cast<double>(hopCount_ * kHop), reach = sr_ / std::clamp(h.f0, kMinHz, kMaxHz);
+    // 遅れが短いときは、この粒がかかる音を出す直前まで待つ（先の音が多く届いてから、いちばん近い周期を選ぶため）
+    if (tight_ && next_ - reach / h.stretch > outEnd + kHop) return;
     while (synthMark_ + 1 < markCount_ && mark(synthMark_ + 1).segment == synthSeg_ &&
            std::abs(mark(synthMark_ + 1).t - next_) <= std::abs(mark(synthMark_).t - next_))
       ++synthMark_;
     const double P = sr_ / std::clamp(h.f0, kMinHz, kMaxHz), T = P / h.ratio;
     double source = mark(synthMark_).t;
+    // まだ届いていない音に掛かるなら、1 周期ずつ前の音を使う
+    while (tight_ && source + reach + 3 > now) source -= reach;
     // 端の外では、最後の印から周期ごとに延ばした位置を使う
     while (next_ - source > 0.75 * P && source + 2.1 * P < static_cast<double>(hopCount_ * kHop)) source += P;
     while (source - next_ > 0.75 * P && source - 2.1 * P > 0) source -= P;

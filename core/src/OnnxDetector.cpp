@@ -22,10 +22,6 @@ namespace {
 constexpr double kModelSr = 16000.0;
 constexpr int kModelHop = 256;
 constexpr int kLeftFrames = 11;
-constexpr int kRightFrames = 10;
-constexpr int kBatch = 8;  // 1 回の推論で確定させるフレーム数。大きいほど計算が減り、遅れが増える
-constexpr int kWindowFrames = kLeftFrames + kBatch + kRightFrames;
-constexpr int kWindow16 = kWindowFrames * kModelHop;
 constexpr int kPhases = 512;  // 再標本化の表の細かさ
 constexpr double kFrameCenter16 = 0.0;  // フレーム k の中心 = k*256 + これ（onnx_step_alignment で確かめた値）
 constexpr float kFmin = 46.875f, kFmax = 2093.75f;
@@ -33,13 +29,19 @@ constexpr double kHighHz = 3000.0;  // これより上の電力の割合で、�
 constexpr double kCutoffHz = 7000.0;
 constexpr int kZeroCrossings = 8;
 constexpr double kQuiet = 1e-7;  // 窓全体の平均の電力がこれ（-70 dBFS）未満なら、推論しない
-constexpr double kSlackSec = 0.040;  // 推論を待てる時間
-constexpr int64_t kRun16 = kBatch * kModelHop;  // 1 回の推論ごとに進む 16 kHz の標本数
 constexpr int64_t kRing16 = 1 << 16;   // 16 kHz の音の置き場（約 4 秒）
 constexpr int64_t kResults = 256;      // 結果の置き場
 } // namespace
 
 struct OnnxDetector::Impl {
+  // 先読みの長さ（prepare で決まる）
+  LatencyProfile profile;
+  int batch = 8;             // 1 回の推論で確定させるフレーム数
+  int window16 = 0;          // 1 回の推論に渡す 16 kHz の標本数
+  int64_t run16 = 0;         // 1 回の推論ごとに進む標本数
+  // 窓の終わりから見た、確定した最後の結果の時刻（標本数。負）
+  double lastResult16() const { return (kLeftFrames + batch - 1 - path.latencyFrames()) * kModelHop + kFrameCenter16 - window16; }
+
   // ONNX Runtime
   std::optional<Ort::Env> env;
   std::optional<Ort::Session> session;
@@ -70,7 +72,7 @@ struct OnnxDetector::Impl {
   int nResults = 0;
 
   // 音声スレッド → 推論スレッド：ring16 と requested。推論スレッド → 音声スレッド：queue と queued、done
-  std::atomic<int64_t> requested{0};  // 頼んだ推論の回数。n 回目は、標本 n * kRun16 までの窓を使う
+  std::atomic<int64_t> requested{0};  // 頼んだ推論の回数。n 回目は、標本 n * run16 までの窓を使う
   std::atomic<int64_t> done{0};       // 終わった推論の回数
   std::array<Result, kResults> queue{};
   std::atomic<int64_t> queued{0};
@@ -100,11 +102,11 @@ struct OnnxDetector::Impl {
       for (int64_t n = done.load(); n < requested.load(std::memory_order_acquire) && !quit;) {
         ++n;
         // 大きく遅れて、窓の音が上書きされていたら飛ばす
-        const bool lost = requested.load(std::memory_order_acquire) * kRun16 - (n * kRun16 - kWindow16) > kRing16 - 2 * kRun16;
+        const bool lost = requested.load(std::memory_order_acquire) * run16 - (n * run16 - window16) > kRing16 - 2 * run16;
         if (!failed && !lost) {
           try {
             if (failNext) throw std::runtime_error("simulated");
-            runModel(n * kRun16);
+            runModel(n * run16);
           } catch (...) {
             failed = true;
           }
@@ -162,10 +164,10 @@ struct OnnxDetector::Impl {
   void runModel(int64_t end16, bool warmUp = false) {
     const char* inNames[] = {"audio", "fmin", "fmax"};
     const char* outNames[] = {"pitch", "confidence", "logits"};
-    const int64_t start16 = end16 - kWindow16;
-    for (int i = 0; i < kWindow16; ++i) audio16[i] = start16 + i < 0 ? 0.f : ring16[static_cast<size_t>((start16 + i) & (kRing16 - 1))];
+    const int64_t start16 = end16 - window16;
+    for (int i = 0; i < window16; ++i) audio16[i] = start16 + i < 0 ? 0.f : ring16[static_cast<size_t>((start16 + i) & (kRing16 - 1))];
     float z1 = 0.f, z2 = 0.f;
-    for (int i = 0; i < kWindow16; ++i) {
+    for (int i = 0; i < window16; ++i) {
       const float x = audio16[i], y = hb0 * x + z1;
       z1 = hb1 * x - ha1 * y + z2;
       z2 = hb2 * x - ha2 * y;
@@ -173,7 +175,7 @@ struct OnnxDetector::Impl {
     }
     double power = 0.0;
     for (float v : audio16) power += static_cast<double>(v) * v;
-    const bool quiet = !warmUp && power < kQuiet * kWindow16;
+    const bool quiet = !warmUp && power < kQuiet * window16;
     if (quiet) {
       // 声が無いのは明らかなので、「声でない」結果だけを作って時刻を進める
       std::fill(logitsOut.begin(), logitsOut.end(), 0.f);
@@ -185,7 +187,7 @@ struct OnnxDetector::Impl {
     }
 
     path.setVoicing(voicing.load(std::memory_order_relaxed));
-    for (int k = kLeftFrames; k < kLeftFrames + kBatch; ++k) {
+    for (int k = kLeftFrames; k < kLeftFrames + batch; ++k) {
       double e = 1e-10, h = 1e-10;
       for (int i = (k - 1) * kModelHop; i < (k + 1) * kModelHop; ++i) {
         e += audio16[i] * audio16[i] / (2.0 * kModelHop);
@@ -193,7 +195,7 @@ struct OnnxDetector::Impl {
       }
       const float c = quiet ? 0.f : confD ? static_cast<float>(confOutD[k]) : confOut[k];
       Result r;
-      r.t = (static_cast<double>(start16) + (k - PitchPath::kLatency) * kModelHop + kFrameCenter16) * ratio;
+      r.t = (static_cast<double>(start16) + (k - path.latencyFrames()) * kModelHop + kFrameCenter16) * ratio;
       r.f0 = path.push(&logitsOut[static_cast<size_t>(k) * PitchPath::kBins], std::clamp(c, 0.f, 1.f),
                        static_cast<float>(10.0 * std::log10(e)), static_cast<float>(h / e));
       r.conf = r.f0 > 0.f ? 1.f : 0.f;  // 声かどうかは道筋を選ぶときに決めてある
@@ -250,19 +252,25 @@ int OnnxDetector::runCount() const { return impl_->runs; }
 int OnnxDetector::loadCount() const { return impl_->loads; }
 bool OnnxDetector::loaded() const { return impl_->session.has_value(); }
 
+void OnnxDetector::setProfile(const LatencyProfile& p) { impl_->profile = p; }
+
 void OnnxDetector::prepare(double sr) {
   Impl& m = *impl_;
   m.stopWorker();
   m.failed = m.failNext = false;
   m.sr = sr;
+  m.batch = std::max(1, m.profile.batch);
+  m.window16 = (kLeftFrames + m.batch + std::max(0, m.profile.right)) * kModelHop;
+  m.run16 = static_cast<int64_t>(m.batch) * kModelHop;
+  m.path.setLook(std::clamp(m.profile.look, 0, PitchPath::kLook), m.profile.widen);
   m.ratio = sr / kModelSr;
   m.fcn = kCutoffHz / sr;
   m.half = static_cast<int>(std::ceil(kZeroCrossings / (2.0 * m.fcn)));
   size_t n = 1;
   while (n < static_cast<size_t>(4 * m.half + 4 * kHop + 64)) n <<= 1;
   m.ring.assign(n, 0.f);
-  m.audio16.assign(kWindow16, 0.f);
-  m.high16.assign(kWindow16, 0.f);
+  m.audio16.assign(m.window16, 0.f);
+  m.high16.assign(m.window16, 0.f);
   m.ring16.assign(kRing16, 0.f);
   const double w = std::tan(std::numbers::pi * kHighHz / kModelSr), q = std::numbers::sqrt2, g = 1.0 / (1.0 + q * w + w * w);
   m.hb0 = m.hb2 = static_cast<float>(g);
@@ -272,12 +280,12 @@ void OnnxDetector::prepare(double sr) {
 
   // 遅れ：最新の結果の中心が、問い合わせる時刻より必ず新しくなる長さ（kHop の倍数に切り上げ）
   const double need = m.half + m.ratio +
-      (kBatch * kModelHop - 1 + kWindow16 - ((kLeftFrames + kBatch - 1 - PitchPath::kLatency) * kModelHop + kFrameCenter16)) * m.ratio;
+      (static_cast<double>(m.run16) - 1 - m.lastResult16()) * m.ratio;
   m.buildTable();
-  m.latency = static_cast<int>(std::ceil((need + kSlackSec * sr) / kHop)) * kHop;
+  m.latency = static_cast<int>(std::ceil((need + m.profile.slackSec * sr) / kHop)) * kHop;
 
   if (m.session) try {
-    const std::array<int64_t, 2> shape = {1, kWindow16};
+    const std::array<int64_t, 2> shape = {1, m.window16};
     m.inAudio.emplace(Ort::Value::CreateTensor<float>(*m.mem, m.audio16.data(), m.audio16.size(), shape.data(), 2));
     m.inFmin.emplace(Ort::Value::CreateTensor<float>(*m.mem, &m.fmin, 1, nullptr, 0));
     m.inFmax.emplace(Ort::Value::CreateTensor<float>(*m.mem, &m.fmax, 1, nullptr, 0));
@@ -306,7 +314,7 @@ void OnnxDetector::prepare(double sr) {
     bind(outs[0], m.pitchD, m.pitchOut, m.pitchOutD, m.outPitch);
     bind(outs[1], m.confD, m.confOut, m.confOutD, m.outConf);
     auto lshape = outs[2].GetTensorTypeAndShapeInfo().GetShape();
-    if (m.outFrames < kLeftFrames + kBatch || lshape.back() != PitchPath::kBins) { m.session.reset(); reset(); return; }
+    if (m.outFrames < kLeftFrames + m.batch || lshape.back() != PitchPath::kBins) { m.session.reset(); reset(); return; }
     m.logitsOut.assign(static_cast<size_t>(m.outFrames) * PitchPath::kBins, 0.f);
     m.outLogits.emplace(Ort::Value::CreateTensor<float>(*m.mem, m.logitsOut.data(), m.logitsOut.size(), lshape.data(), lshape.size()));
     m.runModel(0, true);  // 内部の作業領域を先に確保させる
@@ -358,8 +366,8 @@ void OnnxDetector::push(const float* hop, PitchCandidate* out, int maxCandidates
   while (static_cast<double>(m.out16) * m.ratio + m.half < static_cast<double>(m.inCount)) {
     m.ring16[static_cast<size_t>(m.out16 & (kRing16 - 1))] = m.sample16(m.out16);
     ++m.out16;
-    if (m.out16 % kRun16 == 0) {
-      m.requested.store(m.out16 / kRun16, std::memory_order_release);
+    if (m.out16 % m.run16 == 0) {
+      m.requested.store(m.out16 / m.run16, std::memory_order_release);
       m.wake.release();
     }
   }
@@ -368,8 +376,7 @@ void OnnxDetector::push(const float* hop, PitchCandidate* out, int maxCandidates
   const double tq = static_cast<double>(m.inCount) - kHop / 2.0 - m.latency;
   if (m.wait) {
     // この時刻より後の結果まで出そろう推論の回数（最後のフレームの時刻が tq 以上になる n）
-    const double last16 = (kLeftFrames + kBatch - 1 - PitchPath::kLatency) * kModelHop + kFrameCenter16 - kWindow16;
-    const int64_t n = static_cast<int64_t>(std::ceil((tq / m.ratio - last16) / kRun16));
+    const int64_t n = static_cast<int64_t>(std::ceil((tq / m.ratio - m.lastResult16()) / m.run16));
     m.waitFor(std::min(n, m.requested.load(std::memory_order_relaxed)));
   }
   m.collect();

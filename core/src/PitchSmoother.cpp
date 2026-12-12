@@ -9,13 +9,13 @@ namespace {
 constexpr float kEnter = 0.5f, kExit = 0.35f;
 constexpr float kTailExit = 0.15f;          // 声の消え際：高さが続いている間だけ、ここまで有声のままにする
 constexpr float kTailStep = 1.f / 12.f;     // 続いているとみなす 1 フレームの動き（1 半音、log2 単位）
-constexpr int kMinVoiced = 4;    // これ未満の有声は無声にする
-constexpr int kMaxGap = 24;      // これ未満の無声の途切れは有声として補う
 constexpr float kJump = 4.f / 12.f;  // 4 半音（log2 単位）を超える跳びはならさない
 } // namespace
 
-void PitchSmoother::prepare(int lookaheadFrames) {
-  L_ = std::clamp(lookaheadFrames, kMaxGap + kMinVoiced, kRing / 2);
+void PitchSmoother::prepare(int lookaheadFrames, int maxGap, int minVoiced) {
+  L_ = std::clamp(lookaheadFrames, 0, kRing / 2);
+  maxGap_ = maxGap;
+  minVoiced_ = std::max(1, minVoiced);
   ring_.assign(kRing, Slot{});
   reset();
 }
@@ -31,14 +31,14 @@ bool PitchSmoother::voicedFinal(long t) {
   const long last = n_ - 1;
   if (at(t).v) {
     int run = 1;
-    for (long k = t - 1; k >= 0 && k > t - kMinVoiced && at(k).v; --k) ++run;
-    for (long k = t + 1; k <= last && k < t + kMinVoiced && at(k).v; ++k) ++run;
-    return run >= kMinVoiced;
+    for (long k = t - 1; k >= 0 && k > t - minVoiced_ && at(k).v; --k) ++run;
+    for (long k = t + 1; k <= last && k < t + minVoiced_ && at(k).v; ++k) ++run;
+    return run >= minVoiced_;
   }
   long p = -1, q = -1;
-  for (long k = t - 1; k >= 0 && k >= t - kMaxGap; --k) if (at(k).v) { p = k; break; }
+  for (long k = t - 1; k >= 0 && k >= t - maxGap_; --k) if (at(k).v) { p = k; break; }
   if (p < 0) return false;
-  for (long k = t + 1; k <= last && k - p - 1 < kMaxGap; ++k) if (at(k).v) { q = k; break; }
+  for (long k = t + 1; k <= last && k - p - 1 < maxGap_; ++k) if (at(k).v) { q = k; break; }
   return q >= 0;
 }
 
@@ -77,7 +77,7 @@ PitchFrame PitchSmoother::push(const PitchFrame& raw) {
     float sum = c;
     int cnt = 1;
     for (long k : {t - 1, t + 1})
-      if (k >= 0 && at(k).v && std::abs(medOf(k) - c) <= kJump) { sum += medOf(k); ++cnt; }
+      if (k >= 0 && k < n_ && at(k).v && std::abs(medOf(k) - c) <= kJump) { sum += medOf(k); ++cnt; }
     lf = sum / static_cast<float>(cnt);
   } else {
     long p = t - 1, q = t + 1;
