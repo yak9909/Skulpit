@@ -10,6 +10,7 @@
 #include "skulpit/StretchShifter.h"
 #include "skulpit/TargetPitch.h"
 #include "skulpit/Types.h"
+#include "skulpit/WorldShifter.h"
 #include "skulpit/YinDetector.h"
 
 namespace skulpit {
@@ -64,6 +65,7 @@ private:
 
   void processHop();
   void shiftHop(const HopInfo& now);
+  void resetShifter(ShiftMode mode);
   void runShifter(ShiftMode mode, float* const* out, const HopInfo& now);
   PitchFrame extendEdge(PitchFrame pf, long j, bool& lowOnly);
   const HopInfo& hopAt(long k) const;
@@ -80,6 +82,7 @@ private:
   TargetPitch target_;
   StretchShifter stretch_;
   PsolaShifter psola_;
+  WorldShifter world_;
   ShiftMode mode_ = ShiftMode::Psola, nextMode_ = ShiftMode::Psola;  // 使用中の方式と、準備中の方式
   int warmHops_ = 0;       // 準備中の方式に音を入れた回数。0 は準備中のものが無い
   float modeFade_ = 0.f;   // 準備中の方式へ移った割合

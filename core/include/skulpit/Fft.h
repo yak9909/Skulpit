@@ -15,11 +15,12 @@ public:
   int size() const { return n_; }
 
 private:
-  void transform(std::complex<float>* data, bool inverse);
+  void transform(float* re, float* im);
   int n_;
   std::vector<std::complex<float>> twiddle_;
   std::vector<int> bitrev_;
-  std::vector<std::complex<float>> work_;
+  std::vector<float> stageRe_, stageIm_;  // 段ごとの回転因子（長さ 1, 2, 4, … の順に続けて置く）
+  std::vector<float> re_, im_;
 };
 
 std::vector<float> hann(int n);  // 周期的な Hann 窓

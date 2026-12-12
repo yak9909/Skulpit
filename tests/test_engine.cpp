@@ -45,7 +45,7 @@ Engine makeEngine(double sr, const Params& p, TargetSource src) {
 } // namespace
 
 TEST_CASE("engine_latency_matches_measured") {
-  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World);
   INFO("mode " << static_cast<int>(mode));
   for (double sr : {44100.0, 48000.0, 96000.0}) {
     Engine e = makeEngine(sr, bypassParams(mode), TargetSource::Midi);
@@ -62,7 +62,7 @@ TEST_CASE("engine_latency_matches_measured") {
 }
 
 TEST_CASE("engine_block_size_invariance") {
-  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World);
   INFO("mode " << static_cast<int>(mode));
   auto x = testsig::vowel(48000, 160, 1.5);
   Params p;
@@ -78,7 +78,7 @@ TEST_CASE("engine_block_size_invariance") {
 }
 
 TEST_CASE("engine_hits_fixed_target") {
-  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World);
   INFO("mode " << static_cast<int>(mode));
   auto x = testsig::vowel(48000, 150, 2.0);
   Params p;
@@ -95,7 +95,7 @@ TEST_CASE("engine_hits_fixed_target") {
 }
 
 TEST_CASE("engine_sine_target") {
-  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World);
   INFO("mode " << static_cast<int>(mode));
   auto x = testsig::vowel(48000, 150, 4.0);
   Params p;
@@ -119,7 +119,7 @@ TEST_CASE("engine_sine_target") {
 }
 
 TEST_CASE("engine_stereo_identical") {
-  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World);
   INFO("mode " << static_cast<int>(mode));
   auto x = testsig::vowel(48000, 170, 1.0);
   Engine e;
@@ -136,7 +136,7 @@ TEST_CASE("engine_stereo_identical") {
 }
 
 TEST_CASE("engine_no_alloc_in_process") {
-  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World);
   INFO("mode " << static_cast<int>(mode));
   Engine e;
   e.prepare(48000, 512, 2, SKULPIT_MODEL_PATH);
@@ -154,7 +154,7 @@ TEST_CASE("engine_no_alloc_in_process") {
 }
 
 TEST_CASE("engine_silence_and_dc_are_safe") {
-  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World);
   INFO("mode " << static_cast<int>(mode));
   std::vector<std::vector<float>> inputs = {std::vector<float>(48000, 0.f),
                                             testsig::whiteNoise(48000, 3e-5f, 5),
@@ -173,7 +173,7 @@ TEST_CASE("engine_silence_and_dc_are_safe") {
 }
 
 TEST_CASE("engine_reset_clears_state") {
-  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World);
   INFO("mode " << static_cast<int>(mode));
   Engine e = makeEngine(48000, Params{.shiftMode = mode}, TargetSource::Fixed);
   e.target().setFixedNote(60);
@@ -187,7 +187,7 @@ TEST_CASE("engine_reset_clears_state") {
 
 TEST_CASE("engine_realtime_budget") {
 #ifdef NDEBUG
-  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World);
   INFO("mode " << static_cast<int>(mode));
   Engine e;
   e.prepare(48000, 512, 2, SKULPIT_MODEL_PATH);
@@ -203,7 +203,7 @@ TEST_CASE("engine_realtime_budget") {
   }
   const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   INFO("10 s stereo took " << sec << " s");
-  REQUIRE(sec < 2.5);
+  REQUIRE(sec < (mode == ShiftMode::World ? 4.0 : 2.5));  // 作り直しの方式は計算が多い
 #endif
 }
 
@@ -236,7 +236,7 @@ double toneEnergy(const std::vector<float>& y, size_t a, size_t b, double hz, do
 } // namespace
 
 TEST_CASE("engine_no_original_pitch_left") {
-  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World);
   INFO("mode " << static_cast<int>(mode));
   // 150 Hz の母音を +7 半音（約 224.7 Hz）へ。元の倍音（150 の倍数）が新しい倍音より 30 dB 以上小さいこと
   auto x = testsig::vowel(48000, 150, 2.0);
@@ -260,7 +260,7 @@ TEST_CASE("engine_no_original_pitch_left") {
 }
 
 TEST_CASE("engine_voicing_crossfade_no_double") {
-  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World);
   INFO("mode " << static_cast<int>(mode));
   // 母音 0.6 秒 → 白色雑音 0.6 秒 → 母音 0.6 秒。雑音の区間は元の雑音そのもの（相関 > 0.99）
   auto v = testsig::vowel(48000, 160, 0.6);
@@ -284,7 +284,7 @@ TEST_CASE("engine_voicing_crossfade_no_double") {
 }
 
 TEST_CASE("engine_gate_timing_at_boundaries") {
-  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World);
   INFO("mode " << static_cast<int>(mode));
   // 切り替えの時刻が音とそろっていること。雑音→母音の直後に元の声が漏れず、母音→雑音の直後は元の雑音に戻る
   for (double sr : {44100.0, 48000.0, 96000.0}) {
@@ -318,7 +318,7 @@ TEST_CASE("engine_gate_timing_at_boundaries") {
 }
 
 TEST_CASE("engine_fast_glide_keeps_target") {
-  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World);
   INFO("mode " << static_cast<int>(mode));
   // 声が 0.12 秒で 215 → 135 Hz に落ちても、出力は目標の高さのまま（元の下がり方が残らない）
   for (double sr : {44100.0, 48000.0}) {
@@ -361,7 +361,7 @@ TEST_CASE("engine_fast_glide_keeps_target") {
 }
 
 TEST_CASE("engine_formant_keeps_level") {
-  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World);
   INFO("mode " << static_cast<int>(mode));
   // 高域の無い録音（11 kHz 標本化相当）の高い声を大きく下げても、補正が雑音を持ち上げて音量が跳ねない
   const double sr = 44100;
@@ -413,7 +413,7 @@ TEST_CASE("engine_low_quality_voice_is_shifted") {
 }
 
 TEST_CASE("engine_voice_under_sibilant_shifts_low_band_only") {
-  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World);
   INFO("mode " << static_cast<int>(mode));
   // サ行の強い雑音に声の出だしが重なる所：声（低域）は動き、雑音（高域）は元のまま残る
   const double sr = 48000;
@@ -457,8 +457,10 @@ TEST_CASE("engine_voice_under_sibilant_shifts_low_band_only") {
 
 TEST_CASE("engine_mode_switch_keeps_voice") {
   // 声の途中で方式を替えても、途切れず、目標の高さのままで、メモリの確保もしない
-  const ShiftMode first = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
-  const ShiftMode second = first == ShiftMode::Stretch ? ShiftMode::Psola : ShiftMode::Stretch;
+  const ShiftMode first = GENERATE(ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World);
+  const ShiftMode second = GENERATE(ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World);
+  if (first == second) return;
+  INFO("from " << static_cast<int>(first) << " to " << static_cast<int>(second));
   auto x = testsig::vowel(48000, 150, 4.0);
   Params p;
   p.retuneMs = 0;

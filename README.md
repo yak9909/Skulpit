@@ -26,7 +26,7 @@ WAV を読み込んで補正し、WAV（16 bit）で書き出します。`build/
 skulpit-cli --in in.wav --out out.wav [--target sine|fixed|scale|midi]
             [--sine-center auto|<MIDI ノート>] [--sine-depth 12] [--sine-period 4]
             [--note <MIDI ノート>] [--midi <file.mid>]
-            [--shift psola|stretch] [--formant-follow 0..1]
+            [--shift psola|stretch|world] [--formant-follow 0..1]
             [--formant none|cepstrum|lpc|true] [--keep-inflection 0..1] [--voice-strength 0..1]
             [--block 512] [--model <onnx>]
 ```
@@ -34,7 +34,7 @@ skulpit-cli --in in.wav --out out.wav [--target sine|fixed|scale|midi]
 - `--target sine`：音の高さを、中心の音から ±`sine-depth` 半音、`sine-period` 秒周期でうねらせます。`--sine-center auto` は素材の声の高さの中央値に最も近い音を中心にします。
 - `--target fixed --note 60`：すべてを指定した音（60 = C4）に合わせます。
 - `--target midi --midi melody.mid`：MIDI ファイルのノートに合わせます。
-- `--shift`：高さの動かし方。`psola`（既定）は声の波を 1 周期ずつ並べ直し、`stretch` は周波数に分けて動かします。
+- `--shift`：高さの動かし方。`psola`（既定）は声の波を 1 周期ずつ並べ直し、`stretch` は周波数に分けて動かし、`world` は声を測って新しく作り直します（雑音の多い素材ではざらつきます）。
 - `--formant-follow`：声の質感を高さと一緒に動かす割合。0（既定）で元の質感を保ち、1 で高さと同じだけ動きます。`--formant none` は 1 と同じです。
 - 出力が 0 dBFS を超える場合は、割れないよう全体の音量を下げて書き出します（下げた量を表示します）。
 

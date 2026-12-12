@@ -26,7 +26,7 @@ const char* kUsage =
     "usage: skulpit-cli --in <wav> --out <wav>\n"
     "  [--target sine|fixed|scale|midi] [--sine-center auto|<midi note>] [--sine-depth 12]\n"
     "  [--sine-period 4] [--note <midi note>] [--midi <file.mid>]\n"
-    "  [--shift psola|stretch] [--formant-follow 0..1]\n"
+    "  [--shift psola|stretch|world] [--formant-follow 0..1]\n"
     "  [--formant none|cepstrum|lpc|true] [--keep-inflection 0..1] [--voice-strength 0..1]\n"
     "  [--level <rms dB>] [--block 512] [--model <onnx>]\n";
 
@@ -129,8 +129,8 @@ int runCli(const std::vector<std::string>& args) {
   p.formantMode = formant == "none" ? FormantMode::None : formant == "cepstrum" ? FormantMode::Cepstrum
                 : formant == "lpc" ? FormantMode::Lpc : FormantMode::TrueEnvelope;
   const std::string shift = get("shift", "psola");
-  if (shift != "psola" && shift != "stretch") { std::fputs(kUsage, stderr); return 2; }
-  p.shiftMode = shift == "stretch" ? ShiftMode::Stretch : ShiftMode::Psola;
+  if (shift != "psola" && shift != "stretch" && shift != "world") { std::fputs(kUsage, stderr); return 2; }
+  p.shiftMode = shift == "stretch" ? ShiftMode::Stretch : shift == "world" ? ShiftMode::World : ShiftMode::Psola;
   p.formantFollow = std::clamp(std::stof(get("formant-follow", "0")), 0.f, 1.f);
   p.keepInflection = std::stof(get("keep-inflection", "0"));
   p.voiceStrength = std::stof(get("voice-strength", "0.5"));

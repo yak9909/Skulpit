@@ -11,8 +11,9 @@ struct PitchCandidate { float f0Hz = 0.f; float score = 0.f; };
 struct PitchFrame { float f0Hz = 0.f; float voicedProb = 0.f; float confidence = 0.f; };
 
 enum class FormantMode { None, Cepstrum, Lpc, TrueEnvelope };
-// 音の高さの動かし方。Stretch＝周波数に分けて動かす、Psola＝波を 1 周期ずつ並べ直す
-enum class ShiftMode { Stretch, Psola };
+// 音の高さの動かし方。Stretch＝周波数に分けて動かす、Psola＝波を 1 周期ずつ並べ直す、
+// World＝声を測って新しく作り直す
+enum class ShiftMode { Stretch, Psola, World };
 enum class NoMidiMode { Scale, Bypass };
 enum class TargetSource { Midi, Scale, Sine, Fixed };
 

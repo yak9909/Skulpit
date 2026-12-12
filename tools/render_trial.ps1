@@ -15,6 +15,7 @@ $methods = @(
   @{ Name = '2_psola_keep'; Args = '--shift', 'psola', '--formant-follow', '0' }
   @{ Name = '3_psola_mid'; Args = '--shift', 'psola', '--formant-follow', '0.35' }
   @{ Name = '4_psola_move'; Args = '--shift', 'psola', '--formant-follow', '1' }
+  @{ Name = '5_world'; Args = '--shift', 'world', '--formant-follow', '0' }
   @{ Name = '1b_stretch_keep'; Args = '--shift', 'stretch', '--formant-follow', '0' }
 )
 

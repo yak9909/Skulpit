@@ -60,6 +60,7 @@ void Engine::prepare(double sr, int maxBlock, int numChannels, const std::filesy
   stretch_.prepare(sr, numCh_);
   shiftLatency_ = stretch_.latencySamples();
   psola_.prepare(sr, numCh_, shiftLatency_);
+  world_.prepare(sr, numCh_, shiftLatency_);
   // シフトには、F0 が分かっている時刻の音を、その時刻の比率と一緒に入れる
   firHalf_ = static_cast<int>(std::lround(sr * 1.5e-3));
   fir_.resize(2 * firHalf_ + 1);
@@ -117,8 +118,7 @@ void Engine::reset() {
   tracker_.reset();
   smoother_.reset();
   target_.reset();
-  stretch_.reset();
-  psola_.reset();
+  for (ShiftMode m : {ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World}) resetShifter(m);
   mode_ = params_.shiftMode;
   warmHops_ = 0;
   modeFade_ = 0.f;
@@ -222,16 +222,25 @@ PitchFrame Engine::extendEdge(PitchFrame pf, long j, bool& lowOnly) {
   return pf;
 }
 
+void Engine::resetShifter(ShiftMode mode) {
+  switch (mode) {
+    case ShiftMode::Stretch: stretch_.reset(); break;
+    case ShiftMode::Psola: psola_.reset(); break;
+    case ShiftMode::World: world_.reset(); break;
+  }
+}
+
 void Engine::runShifter(ShiftMode mode, float* const* out, const HopInfo& now) {
   const float* in[2] = {delayed_[0].data(), delayed_[numCh_ - 1].data()};
   ShiftControl k;
   k.formantFollow = params_.formantMode == FormantMode::None ? 1.f : params_.formantFollow;
   k.formantSemis = params_.formantShiftSemis;
   k.voiced = now.voiced;
-  if (mode == ShiftMode::Psola) {
+  if (mode != ShiftMode::Stretch) {
     k.ratio = now.ratio;
     k.f0Hz = now.srcHz;
-    psola_.process(in, out, k);
+    if (mode == ShiftMode::Psola) psola_.process(in, out, k);
+    else world_.process(in, out, k);
   } else {
     // 声の切れ目では直前の比率を保ち、余韻が元の高さに戻らないようにする
     k.ratio = heldRatio_;
@@ -250,8 +259,7 @@ void Engine::shiftHop(const HopInfo& now) {
     warmHops_ = 0;
     if (params_.shiftMode != mode_) {
       nextMode_ = params_.shiftMode;
-      if (nextMode_ == ShiftMode::Psola) psola_.reset();
-      else stretch_.reset();
+      resetShifter(nextMode_);
       warmHops_ = 1;
     }
   }
