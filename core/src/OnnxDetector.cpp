@@ -23,7 +23,7 @@ constexpr double kModelSr = 16000.0;
 constexpr int kModelHop = 256;
 constexpr int kLeftFrames = 11;
 constexpr int kRightFrames = 10;
-constexpr int kBatch = 4;  // 1 回の推論で確定させるフレーム数（推論の回数を 1/4 にする）
+constexpr int kBatch = 8;  // 1 回の推論で確定させるフレーム数。大きいほど計算が減り、遅れが増える
 constexpr int kWindowFrames = kLeftFrames + kBatch + kRightFrames;
 constexpr int kWindow16 = kWindowFrames * kModelHop;
 constexpr int kPhases = 512;  // 再標本化の表の細かさ
@@ -32,6 +32,7 @@ constexpr float kFmin = 46.875f, kFmax = 2093.75f;
 constexpr double kHighHz = 3000.0;  // これより上の電力の割合で、サ行などを見分ける
 constexpr double kCutoffHz = 7000.0;
 constexpr int kZeroCrossings = 8;
+constexpr double kQuiet = 1e-7;  // 窓全体の平均の電力がこれ（-70 dBFS）未満なら、推論しない
 constexpr double kSlackSec = 0.040;  // 推論を待てる時間
 constexpr int64_t kRun16 = kBatch * kModelHop;  // 1 回の推論ごとに進む 16 kHz の標本数
 constexpr int64_t kRing16 = 1 << 16;   // 16 kHz の音の置き場（約 4 秒）
@@ -45,6 +46,7 @@ struct OnnxDetector::Impl {
   std::optional<Ort::MemoryInfo> mem;  // DLL を読んだ後に作る
   std::filesystem::path modelPath;     // 読み込み済みのモデル
   int loads = 0;
+  std::atomic<int> runs{0};
   std::vector<float> audio16, high16, ring16, pitchOut, confOut, logitsOut;
   float hb0 = 0, hb1 = 0, hb2 = 0, ha1 = 0, ha2 = 0;  // 高域だけを通すフィルタ
   PitchPath path;
@@ -155,7 +157,8 @@ struct OnnxDetector::Impl {
   }
 
   // 標本 end16 までの窓で推論し、結果を queue に入れる
-  void runModel(int64_t end16) {
+  // warmUp：無音でも推論する
+  void runModel(int64_t end16, bool warmUp = false) {
     const char* inNames[] = {"audio", "fmin", "fmax"};
     const char* outNames[] = {"pitch", "confidence", "logits"};
     const int64_t start16 = end16 - kWindow16;
@@ -167,9 +170,18 @@ struct OnnxDetector::Impl {
       z2 = hb2 * x - ha2 * y;
       high16[i] = y;
     }
-    const OrtValue* inPtrs[] = {*inAudio, *inFmin, *inFmax};
-    OrtValue* outPtrs[] = {*outPitch, *outConf, *outLogits};
-    Ort::ThrowOnError(Ort::GetApi().Run(*session, nullptr, inNames, inPtrs, 3, outNames, 3, outPtrs));
+    double power = 0.0;
+    for (float v : audio16) power += static_cast<double>(v) * v;
+    const bool quiet = !warmUp && power < kQuiet * kWindow16;
+    if (quiet) {
+      // 声が無いのは明らかなので、「声でない」結果だけを作って時刻を進める
+      std::fill(logitsOut.begin(), logitsOut.end(), 0.f);
+    } else {
+      const OrtValue* inPtrs[] = {*inAudio, *inFmin, *inFmax};
+      OrtValue* outPtrs[] = {*outPitch, *outConf, *outLogits};
+      ++runs;
+      Ort::ThrowOnError(Ort::GetApi().Run(*session, nullptr, inNames, inPtrs, 3, outNames, 3, outPtrs));
+    }
 
     for (int k = kLeftFrames; k < kLeftFrames + kBatch; ++k) {
       double e = 1e-10, h = 1e-10;
@@ -177,7 +189,7 @@ struct OnnxDetector::Impl {
         e += audio16[i] * audio16[i] / (2.0 * kModelHop);
         h += high16[i] * high16[i] / (2.0 * kModelHop);
       }
-      const float c = confD ? static_cast<float>(confOutD[k]) : confOut[k];
+      const float c = quiet ? 0.f : confD ? static_cast<float>(confOutD[k]) : confOut[k];
       Result r;
       r.t = (static_cast<double>(start16) + (k - PitchPath::kLatency) * kModelHop + kFrameCenter16) * ratio;
       r.f0 = path.push(&logitsOut[static_cast<size_t>(k) * PitchPath::kBins], std::clamp(c, 0.f, 1.f),
@@ -230,6 +242,8 @@ bool OnnxDetector::load(const std::filesystem::path& model) {
   }
 }
 
+bool OnnxDetector::waits() const { return impl_->wait; }
+int OnnxDetector::runCount() const { return impl_->runs; }
 int OnnxDetector::loadCount() const { return impl_->loads; }
 bool OnnxDetector::loaded() const { return impl_->session.has_value(); }
 
@@ -292,10 +306,11 @@ void OnnxDetector::prepare(double sr) {
     if (m.outFrames < kLeftFrames + kBatch || lshape.back() != PitchPath::kBins) { m.session.reset(); reset(); return; }
     m.logitsOut.assign(static_cast<size_t>(m.outFrames) * PitchPath::kBins, 0.f);
     m.outLogits.emplace(Ort::Value::CreateTensor<float>(*m.mem, m.logitsOut.data(), m.logitsOut.size(), lshape.data(), lshape.size()));
-    m.runModel(0);  // 内部の作業領域を先に確保させる
+    m.runModel(0, true);  // 内部の作業領域を先に確保させる
   } catch (const Ort::Exception&) {
     m.session.reset();
   }
+  m.runs = 0;
   reset();
   if (m.session) m.startWorker();
 }
@@ -313,6 +328,12 @@ void OnnxDetector::reset() {
   m.taken = 0;
   m.nResults = 0;
   m.path.reset();
+}
+
+bool OnnxDetector::tryReset() {
+  if (impl_->done.load(std::memory_order_acquire) < impl_->requested.load(std::memory_order_relaxed)) return false;
+  reset();
+  return true;
 }
 
 int OnnxDetector::latencySamples() const { return impl_->latency; }

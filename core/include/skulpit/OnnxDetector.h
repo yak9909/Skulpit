@@ -20,11 +20,14 @@ public:
 
   bool load(const std::filesystem::path& model);  // 失敗なら false
   bool loaded() const;
+  int runCount() const;                           // prepare の後に推論した回数（試験用）
   int loadCount() const;                          // モデルを読み込んだ回数（試験用）
   void prepare(double sr);                        // load の後に呼ぶ。ここで全部を確保する
-  void reset();
+  void reset();       // 推論スレッドが動いていれば、終わるまで待つ
+  bool tryReset();    // 待たない。動いていれば何もせず false
   // 推論が間に合わないとき：true なら待つ（いつも同じ結果になる。書き出し用）、false なら直前の値を返す（再生用）
   void setWait(bool wait);
+  bool waits() const;
   bool failed() const;                            // 推論に失敗した。以後は候補を返さない
   void simulateFailure();                         // 次の推論で失敗させる（試験用）
   int latencySamples() const;                     // 入力のサンプルレートでの遅れ

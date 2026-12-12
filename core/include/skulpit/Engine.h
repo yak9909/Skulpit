@@ -79,6 +79,7 @@ private:
   int numCh_ = 1;
   Params params_;
   bool useOnnx_ = false;
+  bool detectorStale_ = false;  // 検出器をまだ消せていない（推論の最中だった）。消せるまで、声は無いとみなす
   OnnxDetector onnx_;
   YinDetector yin_;
   PitchTracker tracker_;

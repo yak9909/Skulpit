@@ -188,22 +188,59 @@ TEST_CASE("engine_reset_clears_state") {
 TEST_CASE("engine_realtime_budget") {
 #ifdef NDEBUG
   const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World);
-  INFO("mode " << static_cast<int>(mode));
+  const double limit = mode == ShiftMode::World ? 2.2 : mode == ShiftMode::Stretch ? 1.5 : 1.1;  // 空いている PC での実測は 1.5・1.05・0.78
   Engine e;
   e.prepare(48000, 512, 2, SKULPIT_MODEL_PATH);
   e.setParams({.shiftMode = mode});
   e.target().setSource(TargetSource::Fixed);
   e.target().setFixedNote(64);
-  auto x = testsig::vowel(48000, 170, 10.0);
-  auto l = x, r = x;
-  const auto t0 = std::chrono::steady_clock::now();
-  for (size_t i = 0; i + 512 <= x.size(); i += 512) {
-    float* ch[2] = {l.data() + i, r.data() + i};
-    e.process(ch, 2, 512);
+  const auto x = testsig::vowel(48000, 170, 10.0);
+  double sec = 1e9;
+  for (int attempt = 0; attempt < 3 && sec >= limit; ++attempt) {  // PC が混んでいる時のために 3 回まで
+    auto l = x, r = x;
+    const auto t0 = std::chrono::steady_clock::now();
+    for (size_t i = 0; i + 512 <= x.size(); i += 512) {
+      float* ch[2] = {l.data() + i, r.data() + i};
+      e.process(ch, 2, 512);
+    }
+    sec = std::min(sec, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
   }
-  const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-  INFO("10 s stereo took " << sec << " s");
-  REQUIRE(sec < (mode == ShiftMode::World ? 4.0 : 2.5));  // 作り直しの方式は計算が多い
+  INFO("mode " << static_cast<int>(mode) << ": 10 s stereo took " << sec << " s");
+  REQUIRE(sec < limit);
+#endif
+}
+
+TEST_CASE("engine_reset_does_not_wait") {
+#ifdef NDEBUG
+  // 再生中の reset は、推論スレッドを待たない。その後もふつうに動く
+  Engine e;
+  e.prepare(48000, 512, 1, SKULPIT_MODEL_PATH);
+  e.setWaitForDetector(false);
+  Params p;
+  p.retuneMs = 0;
+  e.setParams(p);
+  e.target().setSource(TargetSource::Fixed);
+  e.target().setFixedNote(60);
+  const auto x = testsig::vowel(48000, 150, 1.0);
+  std::vector<double> times;
+  for (int k = 0; k < 200; ++k) {
+    auto y = x;
+    float* ch[1] = {y.data()};
+    e.process(ch, 1, 4096);  // 推論を頼んだ直後になる長さ
+    const auto t0 = std::chrono::steady_clock::now();
+    e.reset();
+    times.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+  }
+  std::sort(times.begin(), times.end());
+  INFO("median " << times[100] << " ms, 99% " << times[197] << " ms, max " << times.back() << " ms");
+  CHECK(times[197] < 1.0);  // 上の 2 回は、ほかのプログラムの割り込みとみて除く
+  e.setWaitForDetector(true);
+  auto y = testsig::vowel(48000, 150, 2.5);
+  float* ch[1] = {y.data()};
+  e.process(ch, 1, static_cast<int>(y.size()));
+  const double f = testsig::estimateF0(y, 48000, 96000, 9600);
+  INFO("got " << f);
+  CHECK(std::abs(f - 261.63) <= 0.02 * 261.63);
 #endif
 }
 

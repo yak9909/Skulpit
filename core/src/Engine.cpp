@@ -121,7 +121,11 @@ void Engine::prepare(double sr, int maxBlock, int numChannels, const std::filesy
 }
 
 void Engine::reset() {
-  if (useOnnx_) onnx_.reset();
+  detectorStale_ = false;
+  if (useOnnx_) {
+    if (onnx_.waits()) onnx_.reset();
+    else detectorStale_ = !onnx_.tryReset();
+  }
   yinDelay_d_.clear();
   ceil_ = 0.f;
   limit_ = 1.f;
@@ -313,7 +317,8 @@ void Engine::processHop() {
   // YIN 用の履歴は、いつでも切り替えられるよう続けておく
   std::copy(yinHist_.begin() + kHop, yinHist_.end(), yinHist_.begin());
   for (int i = 0; i < kHop; ++i) yinHist_[yinHist_.size() - kHop + i] = yinDelay_d_.push(mono_[i], yinDelay_);
-  if (useOnnx_) {
+  if (useOnnx_ && detectorStale_) detectorStale_ = !onnx_.tryReset();
+  if (useOnnx_ && !detectorStale_) {
     onnx_.push(mono_.data(), cand, 1, n, aper);
     if (onnx_.failed()) useOnnx_ = false;
   }
