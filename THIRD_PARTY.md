@@ -14,6 +14,7 @@ FFT は自前で実装しています（外部の FFT ライブラリは使っ�
 | ONNX Runtime 1.32.0（CPU 版） | 学習済みモデルの推論 | MIT | 含む（onnxruntime.dll） |
 | SwiftF0（lars76/swift-f0） | ピッチ検出のモデル `models/swift_f0.onnx`（出力を 1 つ足したもの。重みは元のまま） | MIT（`models/swift_f0.LICENSE`） | 含む |
 | Signalsmith Stretch 1.4.0（と signalsmith-linear） | ピッチシフト | MIT | 含む（ヘッダーのみ） |
+| JUCE 9.0.7（と、付属の VST3 SDK など） | プラグインの外側 | AGPLv3（付属の部品は JUCE の `JUCE.spdx.json`） | 含む |
 | WORLD（c794856） | 声の作り直し `core/src/WorldShifter.cpp`（CheapTrick・D4C・合成の計算を書き直して使用） | 修正 BSD（下に全文） | 含む |
 
 候補から外したもの：PESTO（LGPL-3.0。AGPLv3 とは両立するが、ほかの候補で足りたため見送り）、RMVPE・FCPE（MIT／Apache-2.0。重いか、ONNX の用意に手間がかかるため今回は見送り。比較は後で）。

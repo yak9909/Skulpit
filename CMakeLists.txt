@@ -52,3 +52,8 @@ add_subdirectory(tests)
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/cli/CMakeLists.txt)
   add_subdirectory(cli)
 endif()
+
+option(SKULPIT_BUILD_PLUGIN "VST3 プラグインもビルドする（JUCE を取ってくる）" ON)
+if(SKULPIT_BUILD_PLUGIN)
+  add_subdirectory(plugin)
+endif()
