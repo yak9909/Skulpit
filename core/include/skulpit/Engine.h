@@ -13,7 +13,7 @@
 
 namespace skulpit {
 
-// 検出 → 測り直し → ならし → 目標 → 全帯域を Signalsmith でシフト →
+// 検出 → 測り直し → ならし → 目標 → 全帯域をシフト →
 // 有声の度合いで「シフトした音」と「元の音」を時間方向になめらかに切り替える。
 // 任意のブロック長で処理し、遅れは prepare 後は固定。
 class Engine {
@@ -44,7 +44,7 @@ private:
     }
   };
   struct HopInfo { float srcHz = 0.f, targetHz = 0.f, ratio = 1.f; bool voiced = false; };
-  static constexpr int kRing = 256;  // hops_ の長さ（シフトの出力の遅れ / kHop より長いこと）
+  static constexpr int kRing = 512;  // hops_ の長さ（シフトの出力の遅れ / kHop より長いこと）
 
   void processHop();
   const HopInfo& hopAt(long k) const;
@@ -61,7 +61,7 @@ private:
   TargetPitch target_;
   StretchShifter shifter_;
   // 遅れ（サンプル）
-  int detLatency_ = 0, pitchLatency_ = 0, audioDelay_ = 0, shiftIn_ = 0, shiftOut_ = 0, latency_ = 0;
+  int detLatency_ = 0, pitchLatency_ = 0, latency_ = 0;
   long hopCount_ = 0;
   // バッファ
   int fifoPos_ = 0;
@@ -72,6 +72,7 @@ private:
   std::vector<HopInfo> hops_;
   HopInfo empty_{};
   float gate_ = 0.f, gateStep_ = 0.f;
+  float heldRatio_ = 1.f;
   PitchFrame lastFrame_{};
   float lastTarget_ = 0.f;
 };

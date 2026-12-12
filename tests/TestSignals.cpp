@@ -14,13 +14,14 @@ std::vector<float> sine(double sr, double hz, double sec, float amp) {
   return x;
 }
 
-std::vector<float> vowel(double sr, double f0Hz, double sec, std::array<double, 3> formantsHz) {
-  const size_t n = static_cast<size_t>(sr * sec);
+namespace {
+template <class F0At>
+std::vector<float> makeVowel(double sr, size_t n, F0At f0At, std::array<double, 3> formantsHz) {
   std::vector<double> y(n, 0.0);
   // 帯域制限のないパルス列（位相を積分してつなぐ）
   double phase = 0.0;
   for (size_t i = 0; i < n; ++i) {
-    phase += f0Hz / sr;
+    phase += f0At(i) / sr;
     if (phase >= 1.0) { phase -= 1.0; y[i] = 1.0; }
   }
   const std::array<double, 3> bw = {80, 90, 120};
@@ -38,6 +39,20 @@ std::vector<float> vowel(double sr, double f0Hz, double sec, std::array<double, 
   std::vector<float> x(n);
   for (size_t i = 0; i < n; ++i) x[i] = static_cast<float>(0.5 * y[i] / peak);
   return x;
+}
+} // namespace
+
+std::vector<float> vowel(double sr, double f0Hz, double sec, std::array<double, 3> formantsHz) {
+  return makeVowel(sr, static_cast<size_t>(sr * sec), [=](size_t) { return f0Hz; }, formantsHz);
+}
+
+std::vector<float> vowelContour(double sr, const std::vector<float>& f0PerMs, std::array<double, 3> formantsHz) {
+  const size_t n = static_cast<size_t>(sr * f0PerMs.size() / 1000.0);
+  return makeVowel(sr, n, [&](size_t i) {
+    const double ms = i * 1000.0 / sr;
+    const size_t k = std::min(static_cast<size_t>(ms), f0PerMs.size() - 1), k1 = std::min(k + 1, f0PerMs.size() - 1);
+    return f0PerMs[k] + (ms - static_cast<double>(k)) * (f0PerMs[k1] - f0PerMs[k]);
+  }, formantsHz);
 }
 
 std::vector<float> glide(double sr, double hz0, double hz1, double sec) {

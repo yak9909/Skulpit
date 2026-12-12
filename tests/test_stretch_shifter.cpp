@@ -14,13 +14,13 @@ constexpr double kSr = 48000;
 std::vector<float> run(const std::vector<float>& x, float ratio, int switchAt = -1, float ratio2 = 1.f,
                        std::vector<float>* rightOut = nullptr) {
   StretchShifter s;
-  s.prepare(kSr, 2, kHop);
+  s.prepare(kSr, 2);
   std::vector<float> l(x.size(), 0.f), r(x.size(), 0.f);
   for (size_t i = 0; i + kHop <= x.size(); i += kHop) {
     const float rt = (switchAt >= 0 && static_cast<int>(i) >= switchAt) ? ratio2 : ratio;
     const float* in[2] = {x.data() + i, x.data() + i};
     float* out[2] = {l.data() + i, r.data() + i};
-    s.process(const_cast<float* const*>(in), out, 2, kHop, rt, false, 0.f);
+    s.process(in, out, rt, false, 0.f);
   }
   if (rightOut) *rightOut = r;
   return l;
@@ -48,14 +48,14 @@ TEST_CASE("stretch_stereo_identical") {
 
 TEST_CASE("stretch_latency") {
   StretchShifter s;
-  s.prepare(kSr, 1, kHop);
+  s.prepare(kSr, 1);
   const int lat = s.latencySamples();
   std::vector<float> x(lat + 48000, 0.f), y(x.size(), 0.f);
   x[5000] = 1.f;
   for (size_t i = 0; i + kHop <= x.size(); i += kHop) {
     const float* in[1] = {x.data() + i};
     float* out[1] = {y.data() + i};
-    s.process(const_cast<float* const*>(in), out, 1, kHop, 1.f, false, 0.f);
+    s.process(in, out, 1.f, false, 0.f);
   }
   size_t peak = 0;
   for (size_t i = 0; i < y.size(); ++i) if (std::abs(y[i]) > std::abs(y[peak])) peak = i;
@@ -93,12 +93,12 @@ TEST_CASE("stretch_formant_base_uses_f0") {
   };
   auto tiltError = [&](float f0) {
     StretchShifter s;
-    s.prepare(kSr, 1, kHop);
+    s.prepare(kSr, 1);
     std::vector<float> y(x.size(), 0.f);
     for (size_t i = 0; i + kHop <= x.size(); i += kHop) {
-      float* in[1] = {const_cast<float*>(x.data()) + i};
+      const float* in[1] = {x.data() + i};
       float* out[1] = {y.data() + i};
-      s.process(in, out, 1, kHop, r, true, 0.f, f0);
+      s.process(in, out, r, true, 0.f, f0);
     }
     return std::abs((band(y, 2000, 6000) - band(y, 60, 500)) - (band(ref, 2000, 6000) - band(ref, 60, 500)));
   };

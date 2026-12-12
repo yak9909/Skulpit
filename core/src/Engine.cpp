@@ -37,14 +37,10 @@ void Engine::prepare(double sr, int maxBlock, int numChannels, const std::filesy
   pitchLatency_ = detLatency_ + smoother_.latencyFrames() * kHop;
   target_.prepare(sr, kHop);
 
-  shifter_.prepare(sr, numCh_, kHop);
+  shifter_.prepare(sr, numCh_);
   const int shiftLatency = shifter_.latencySamples();
-  // Signalsmith は入力から inputLatency 遅れた時刻の音に比率を当てる。
-  // その時刻の F0 が分かっているよう、シフトに入れる音を (pitchLatency - inputLatency) だけ遅らせる。
-  shiftIn_ = shifter_.inputLatencySamples();
-  shiftOut_ = shiftLatency - shiftIn_;
-  audioDelay_ = std::max(0, pitchLatency_ - shiftIn_);
-  latency_ = kHop + audioDelay_ + shiftLatency;
+  // シフトには、F0 が分かっている時刻の音を、その時刻の比率と一緒に入れる
+  latency_ = kHop + pitchLatency_ + shiftLatency;
 
   inFifo_.assign(numCh_, std::vector<float>(kHop, 0.f));
   outFifo_.assign(numCh_, std::vector<float>(kHop, 0.f));
@@ -59,7 +55,7 @@ void Engine::prepare(double sr, int maxBlock, int numChannels, const std::filesy
   audioDelay_d_.resize(numCh_);
   dryDelay_d_.resize(numCh_);
   for (int c = 0; c < numCh_; ++c) {
-    audioDelay_d_[c].init(audioDelay_);
+    audioDelay_d_[c].init(pitchLatency_);
     dryDelay_d_[c].init(shiftLatency);
   }
   hops_.assign(kRing, HopInfo{});
@@ -85,6 +81,7 @@ void Engine::reset() {
   fifoPos_ = 0;
   hopCount_ = 0;
   gate_ = 0.f;
+  heldRatio_ = 1.f;
   lastFrame_ = {};
   lastTarget_ = 0.f;
 }
@@ -159,18 +156,18 @@ void Engine::processHop() {
     lastTarget_ = h.targetHz;
   }
 
-  // 3. 全帯域をシフト（shiftIn だけ先の音まで入れてあるので、窓の中心の時刻がちょうど hop j になる）
+  // 3. 全帯域をシフト。声の切れ目では直前の比率を保ち、余韻が元の高さに戻らないようにする
   const HopInfo& hs = hopAt(j);
+  if (hs.voiced) heldRatio_ = hs.ratio;
   for (int c = 0; c < numCh_; ++c)
-    for (int i = 0; i < kHop; ++i) delayed_[c][i] = audioDelay_d_[c].push(inFifo_[c][i], audioDelay_);
-  float* in[2] = {delayed_[0].data(), delayed_[numCh_ - 1].data()};
+    for (int i = 0; i < kHop; ++i) delayed_[c][i] = audioDelay_d_[c].push(inFifo_[c][i], pitchLatency_);
+  const float* in[2] = {delayed_[0].data(), delayed_[numCh_ - 1].data()};
   float* out[2] = {shifted_[0].data(), shifted_[numCh_ - 1].data()};
-  shifter_.process(in, out, numCh_, kHop, hs.voiced ? hs.ratio : 1.f, p.formantMode != FormantMode::None,
-                   p.formantShiftSemis, hs.srcHz);
+  shifter_.process(in, out, heldRatio_, p.formantMode != FormantMode::None, p.formantShiftSemis, hs.srcHz);
 
   // 4. 有声の度合いで、シフトした音と元の音（シフトの遅れに合わせたもの）を切り替える。
-  //    いま出る音の時刻は、窓の中心から shiftOut だけ前
-  const HopInfo& ho = hopAt(j - shiftOut_ / kHop);
+  //    いま出る音の時刻は、シフトに入れた音から shifter の遅れだけ前
+  const HopInfo& ho = hopAt(j - shifter_.latencySamples() / kHop);
   const float gateTarget = ho.voiced ? 1.f : 0.f;
   const float gv = dbToGain(p.voiceGainDb);
   float g = gate_;

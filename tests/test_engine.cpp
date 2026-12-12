@@ -281,3 +281,43 @@ TEST_CASE("engine_gate_timing_at_boundaries") {
     CHECK(offset > 0.95);
   }
 }
+
+TEST_CASE("engine_fast_glide_keeps_target") {
+  // 声が 0.12 秒で 215 → 135 Hz に落ちても、出力は目標の高さのまま（元の下がり方が残らない）
+  for (double sr : {44100.0, 48000.0}) {
+    std::vector<float> f0;
+    for (int ms = 0; ms < 1200; ++ms) {
+      const double u = std::clamp((ms - 500) / 120.0, 0.0, 1.0);
+      f0.push_back(static_cast<float>(215.0 * std::pow(135.0 / 215.0, u)));
+    }
+    auto x = testsig::vowelContour(sr, f0);
+    Params p;
+    p.retuneMs = 0;
+    p.formantMode = FormantMode::None;
+    Engine e = makeEngine(sr, p, TargetSource::Fixed);
+    e.target().setFixedNote(61);
+    const int lat = e.latencySamples();
+    x.resize(x.size() + lat, 0.f);
+    const auto y = runEngine(e, x, 512);
+    // 目標の 1 周期だけずらした自分自身との一致度（30 ms の窓）
+    const double lag = sr / midiToHz(61);
+    double worst = 1, sum = 0;
+    int cnt = 0;
+    for (double t = 0.46; t < 0.68; t += 0.01, ++cnt) {
+      const int W = static_cast<int>(0.03 * sr), a = lat + static_cast<int>(t * sr - W / 2 - lag / 2);
+      double xy = 0, xx = 0, yy = 0;
+      for (int i = 0; i < W; ++i) {
+        const double q = a + i + lag;
+        const int k = static_cast<int>(q);
+        const double b = y[k] + (q - k) * (y[k + 1] - y[k]);
+        xy += y[a + i] * b; xx += y[a + i] * y[a + i]; yy += b * b;
+      }
+      const double r = xy / std::sqrt(xx * yy + 1e-20);
+      worst = std::min(worst, r);
+      sum += r;
+    }
+    INFO("sr " << sr << " glide worst " << worst << " mean " << sum / cnt);
+    CHECK(worst > 0.8);
+    CHECK(sum / cnt > 0.93);
+  }
+}
