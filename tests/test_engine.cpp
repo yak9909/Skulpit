@@ -345,3 +345,28 @@ TEST_CASE("engine_formant_keeps_level") {
   INFO("peak rise dB " << 20 * std::log10(peak / 0.9f));
   CHECK(peak <= 0.9f * 2.01f);
 }
+
+TEST_CASE("engine_low_quality_voice_is_shifted") {
+  // 帯域が狭く雑音の多い録音でも、声の区間がまとめて声と判定される（途中で元の高さに戻らない）
+  std::vector<float> f0;
+  for (int ms = 0; ms < 2000; ++ms) f0.push_back(static_cast<float>(240 + 60 * std::sin(ms * 0.006)));
+  auto x = testsig::vowelContour(48000, f0);
+  const auto nz = testsig::whiteNoise(static_cast<int>(x.size()), 0.22f, 9);
+  for (size_t i = 0; i < x.size(); ++i) x[i] += nz[i];
+  Engine e = makeEngine(48000, Params{}, TargetSource::Fixed);
+  e.target().setFixedNote(60);
+  int voiced = 0, good = 0, total = 0;
+  for (size_t i = 0; i + 128 <= x.size(); i += 128) {
+    float* ch[1] = {x.data() + i};
+    e.process(ch, 1, 128);
+    const double ms = (static_cast<double>(i + 64) - e.pitchLatencySamples()) / 48.0;
+    if (ms < 100 || ms > 1900) continue;
+    const float f = e.lastDetected().f0Hz;
+    ++total;
+    voiced += f > 0.f;
+    good += f > 0.f && std::abs(12 * std::log2(f / f0[static_cast<size_t>(ms)])) < 1.0;
+  }
+  INFO("voiced " << voiced << " good " << good << " / " << total);
+  CHECK(voiced > 0.97 * total);
+  CHECK(good > 0.95 * total);
+}

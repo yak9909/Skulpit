@@ -9,6 +9,8 @@
 #include <optional>
 #include <vector>
 
+#include "skulpit/PitchPath.h"
+
 namespace skulpit {
 
 namespace {
@@ -16,13 +18,13 @@ constexpr double kModelSr = 16000.0;
 constexpr int kModelHop = 256;
 constexpr int kLeftFrames = 11;
 constexpr int kRightFrames = 10;
-constexpr int kBatch = 8;  // 1 回の推論で確定させるフレーム数（推論の回数を 1/8 にする）
+constexpr int kBatch = 4;  // 1 回の推論で確定させるフレーム数（推論の回数を 1/4 にする）
 constexpr int kWindowFrames = kLeftFrames + kBatch + kRightFrames;
 constexpr int kWindow16 = kWindowFrames * kModelHop;
 constexpr int kPhases = 512;  // 再標本化の表の細かさ
 constexpr double kFrameCenter16 = 0.0;  // フレーム k の中心 = k*256 + これ（onnx_step_alignment で確かめた値）
 constexpr float kFmin = 46.875f, kFmax = 2093.75f;
-constexpr float kSilencePeak = 1e-3f;
+constexpr double kHighHz = 3000.0;  // これより上の電力の割合で、サ行などを見分ける
 constexpr double kCutoffHz = 7000.0;
 constexpr int kZeroCrossings = 8;
 } // namespace
@@ -32,12 +34,14 @@ struct OnnxDetector::Impl {
   std::optional<Ort::Env> env;
   std::optional<Ort::Session> session;
   Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
-  std::vector<float> audio16, ring16, pitchOut, confOut;
+  std::vector<float> audio16, high16, ring16, pitchOut, confOut, logitsOut;
+  float hb0 = 0, hb1 = 0, hb2 = 0, ha1 = 0, ha2 = 0;  // 高域だけを通すフィルタ
+  PitchPath path;
   std::vector<double> pitchOutD, confOutD;  // モデルの出力が double の場合
   bool pitchD = false, confD = false;
   int w16 = 0;  // ring16 の次に書く位置（= 最も古い標本）
   float fmin = kFmin, fmax = kFmax;
-  std::optional<Ort::Value> inAudio, inFmin, inFmax, outPitch, outConf;
+  std::optional<Ort::Value> inAudio, inFmin, inFmax, outPitch, outConf, outLogits;
   int outFrames = 0;
 
   // 再標本化（入力 → 16 kHz）
@@ -95,23 +99,33 @@ struct OnnxDetector::Impl {
 
   void runModel() {
     const char* inNames[] = {"audio", "fmin", "fmax"};
-    const char* outNames[] = {"pitch", "confidence"};
+    const char* outNames[] = {"pitch", "confidence", "logits"};
     // 環状バッファを時刻順に並べ直してモデルへ渡す
     for (int i = 0; i < kWindow16; ++i) audio16[i] = ring16[(w16 + i) % kWindow16];
+    float z1 = 0.f, z2 = 0.f;
+    for (int i = 0; i < kWindow16; ++i) {
+      const float x = audio16[i], y = hb0 * x + z1;
+      z1 = hb1 * x - ha1 * y + z2;
+      z2 = hb2 * x - ha2 * y;
+      high16[i] = y;
+    }
     const OrtValue* inPtrs[] = {*inAudio, *inFmin, *inFmax};
-    OrtValue* outPtrs[] = {*outPitch, *outConf};
-    Ort::ThrowOnError(Ort::GetApi().Run(*session, nullptr, inNames, inPtrs, 3, outNames, 2, outPtrs));
+    OrtValue* outPtrs[] = {*outPitch, *outConf, *outLogits};
+    Ort::ThrowOnError(Ort::GetApi().Run(*session, nullptr, inNames, inPtrs, 3, outNames, 3, outPtrs));
 
     const int64_t start16 = out16 - kWindow16;
     for (int k = kLeftFrames; k < kLeftFrames + kBatch; ++k) {
-      float peak = 0.f;
-      for (int i = k * kModelHop; i < (k + 1) * kModelHop; ++i) peak = std::max(peak, std::abs(audio16[i]));
+      double e = 1e-10, h = 1e-10;
+      for (int i = (k - 1) * kModelHop; i < (k + 1) * kModelHop; ++i) {
+        e += audio16[i] * audio16[i] / (2.0 * kModelHop);
+        h += high16[i] * high16[i] / (2.0 * kModelHop);
+      }
+      const float c = confD ? static_cast<float>(confOutD[k]) : confOut[k];
       Result r;
-      r.t = (static_cast<double>(start16) + k * kModelHop + kFrameCenter16) * ratio;
-      const float p = k < outFrames ? (pitchD ? static_cast<float>(pitchOutD[k]) : pitchOut[k]) : 0.f;
-      const float c = k < outFrames ? (confD ? static_cast<float>(confOutD[k]) : confOut[k]) : 0.f;
-      r.f0 = p;
-      r.conf = (k < outFrames && peak >= kSilencePeak) ? std::clamp(c, 0.f, 1.f) : 0.f;
+      r.t = (static_cast<double>(start16) + (k - PitchPath::kLatency) * kModelHop + kFrameCenter16) * ratio;
+      r.f0 = path.push(&logitsOut[static_cast<size_t>(k) * PitchPath::kBins], std::clamp(c, 0.f, 1.f),
+                       static_cast<float>(10.0 * std::log10(e)), static_cast<float>(h / e));
+      r.conf = r.f0 > 0.f ? 1.f : 0.f;  // 声かどうかは道筋を選ぶときに決めてある
       if (nResults == static_cast<int>(results.size())) {
         std::copy(results.begin() + 1, results.end(), results.begin());
         --nResults;
@@ -154,11 +168,17 @@ void OnnxDetector::prepare(double sr) {
   while (n < static_cast<size_t>(4 * m.half + 4 * kHop + 64)) n <<= 1;
   m.ring.assign(n, 0.f);
   m.audio16.assign(kWindow16, 0.f);
+  m.high16.assign(kWindow16, 0.f);
   m.ring16.assign(kWindow16, 0.f);
+  const double w = std::tan(std::numbers::pi * kHighHz / kModelSr), q = std::numbers::sqrt2, g = 1.0 / (1.0 + q * w + w * w);
+  m.hb0 = m.hb2 = static_cast<float>(g);
+  m.hb1 = static_cast<float>(-2.0 * g);
+  m.ha1 = static_cast<float>(2.0 * (w * w - 1.0) * g);
+  m.ha2 = static_cast<float>((1.0 - q * w + w * w) * g);
 
   // 遅れ：最新の結果の中心が、問い合わせる時刻より必ず新しくなる長さ（kHop の倍数に切り上げ）
   const double need = m.half + m.ratio +
-      (kBatch * kModelHop - 1 + kWindow16 - ((kLeftFrames + kBatch - 1) * kModelHop + kFrameCenter16)) * m.ratio;
+      (kBatch * kModelHop - 1 + kWindow16 - ((kLeftFrames + kBatch - 1 - PitchPath::kLatency) * kModelHop + kFrameCenter16)) * m.ratio;
   m.buildTable();
   m.latency = static_cast<int>(std::ceil(need / kHop)) * kHop;
 
@@ -169,11 +189,11 @@ void OnnxDetector::prepare(double sr) {
     m.inFmax.emplace(Ort::Value::CreateTensor<float>(m.mem, &m.fmax, 1, nullptr, 0));
     // 出力の長さを一度だけ確かめ、その長さのバッファを用意する
     const char* inNames[] = {"audio", "fmin", "fmax"};
-    const char* outNames[] = {"pitch", "confidence"};
+    const char* outNames[] = {"pitch", "confidence", "logits"};
     Ort::Value ins[] = {Ort::Value::CreateTensor<float>(m.mem, m.audio16.data(), m.audio16.size(), shape.data(), 2),
                         Ort::Value::CreateTensor<float>(m.mem, &m.fmin, 1, nullptr, 0),
                         Ort::Value::CreateTensor<float>(m.mem, &m.fmax, 1, nullptr, 0)};
-    auto outs = m.session->Run(Ort::RunOptions{nullptr}, inNames, ins, 3, outNames, 2);
+    auto outs = m.session->Run(Ort::RunOptions{nullptr}, inNames, ins, 3, outNames, 3);
     auto oshape = outs[0].GetTensorTypeAndShapeInfo().GetShape();
     m.outFrames = static_cast<int>(oshape.back());
     auto bind = [&](const Ort::Value& probe, bool& isD, std::vector<float>& f, std::vector<double>& d,
@@ -191,6 +211,10 @@ void OnnxDetector::prepare(double sr) {
     };
     bind(outs[0], m.pitchD, m.pitchOut, m.pitchOutD, m.outPitch);
     bind(outs[1], m.confD, m.confOut, m.confOutD, m.outConf);
+    auto lshape = outs[2].GetTensorTypeAndShapeInfo().GetShape();
+    if (m.outFrames < kLeftFrames + kBatch || lshape.back() != PitchPath::kBins) { m.session.reset(); reset(); return; }
+    m.logitsOut.assign(static_cast<size_t>(m.outFrames) * PitchPath::kBins, 0.f);
+    m.outLogits.emplace(Ort::Value::CreateTensor<float>(m.mem, m.logitsOut.data(), m.logitsOut.size(), lshape.data(), lshape.size()));
     m.runModel();  // 内部の作業領域を先に確保させる
   }
   reset();
@@ -206,6 +230,7 @@ void OnnxDetector::reset() {
   m.out16 = 0;
   m.newSinceRun = 0;
   m.nResults = 0;
+  m.path.reset();
 }
 
 int OnnxDetector::latencySamples() const { return impl_->latency; }
@@ -243,10 +268,11 @@ void OnnxDetector::push(const float* hop, PitchCandidate* out, int maxCandidates
   Impl::Result r;
   if (a && b && b->t > a->t) {
     const double w = (tq - a->t) / (b->t - a->t);
-    const bool bothVoiced = a->conf >= 0.5f && b->conf >= 0.5f;
+    // 4 半音を超える動きは、つながず近いほうの値を使う
+    const bool bothVoiced = a->f0 > 0.f && b->f0 > 0.f && std::abs(std::log2(b->f0 / a->f0)) <= 4.0 / 12.0;
     r.f0 = bothVoiced ? static_cast<float>(a->f0 * std::pow(b->f0 / a->f0, w))
                       : (w < 0.5 ? a->f0 : b->f0);
-    r.conf = static_cast<float>(a->conf + w * (b->conf - a->conf));
+    r.conf = r.f0 > 0.f ? 1.f : 0.f;
   } else {
     r = b ? *b : *a;
   }
