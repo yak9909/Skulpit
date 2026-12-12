@@ -14,8 +14,9 @@ public:
   void prepare(double sr, int numChannels, int maxBlock);
   void reset();
   // ratio は block 全体に使う。formantCompensate なら声の質感を保つ（formantSemis だけずらす）。
+  // f0Hz は入力の F0。声の質感を読み取る細かさの基準になる（0 なら自動）。
   void process(float* const* in, float* const* out, int numChannels, int n, float ratio, bool formantCompensate,
-               float formantSemis);
+               float formantSemis, float f0Hz = 0.f);
   int latencySamples() const;
   int inputLatencySamples() const;  // 入力から、比率が当たる時刻までの遅れ
 

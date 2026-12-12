@@ -73,3 +73,37 @@ TEST_CASE("stretch_ratio_glide_no_click") {
   }
   REQUIRE(dy <= 4.f * dx);
 }
+
+TEST_CASE("stretch_formant_base_uses_f0") {
+  // F0 を渡すと、5 半音下げた母音の高域（2〜3.5 kHz 対 60〜500 Hz の比）が、直接合成した母音に自動より近い
+  const float r = std::exp2(-5.f / 12.f);
+  const auto x = testsig::vowel(kSr, 150, 1.5), ref = testsig::vowel(kSr, 150 * r, 1.5);
+  auto band = [](const std::vector<float>& s, double lo, double hi) {
+    double e = 0;
+    for (double f = lo; f < hi; f += 10) {
+      double re = 0, im = 0;
+      for (int i = 0; i < 9600; ++i) {
+        const double w = 0.5 - 0.5 * std::cos(2 * 3.14159265358979 * i / 9600), ph = 2 * 3.14159265358979 * f * i / kSr;
+        re += w * s[40000 + i] * std::cos(ph);
+        im += w * s[40000 + i] * std::sin(ph);
+      }
+      e += re * re + im * im;
+    }
+    return 10 * std::log10(e);
+  };
+  auto tiltError = [&](float f0) {
+    StretchShifter s;
+    s.prepare(kSr, 1, kHop);
+    std::vector<float> y(x.size(), 0.f);
+    for (size_t i = 0; i + kHop <= x.size(); i += kHop) {
+      float* in[1] = {const_cast<float*>(x.data()) + i};
+      float* out[1] = {y.data() + i};
+      s.process(in, out, 1, kHop, r, true, 0.f, f0);
+    }
+    return std::abs((band(y, 2000, 6000) - band(y, 60, 500)) - (band(ref, 2000, 6000) - band(ref, 60, 500)));
+  };
+  const double automatic = tiltError(0.f), given = tiltError(150.f);
+  INFO("tilt error dB auto " << automatic << " given " << given);
+  CHECK(given < automatic);
+  CHECK(given < 3.0);
+}

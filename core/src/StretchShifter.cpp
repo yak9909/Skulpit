@@ -24,7 +24,6 @@ void StretchShifter::prepare(double sr, int numChannels, int /*maxBlock*/) {
   impl_->sr = sr;
   impl_->channels = numChannels;
   impl_->stretch.presetDefault(numChannels, static_cast<float>(sr));
-  impl_->stretch.setFormantBase(0.f);  // 声の質感の基準は自動
   reset();
 }
 
@@ -41,7 +40,7 @@ int StretchShifter::latencySamples() const {
 int StretchShifter::inputLatencySamples() const { return impl_->stretch.inputLatency(); }
 
 void StretchShifter::process(float* const* in, float* const* out, int numChannels, int n, float ratio,
-                             bool formantCompensate, float formantSemis) {
+                             bool formantCompensate, float formantSemis, float f0Hz) {
   Impl& m = *impl_;
   ratio = std::clamp(ratio, 0.125f, 8.f);
   if (ratio != m.lastRatio) {
@@ -54,6 +53,7 @@ void StretchShifter::process(float* const* in, float* const* out, int numChannel
     m.lastFormant = formantSemis;
     m.lastComp = formantCompensate;
   }
+  m.stretch.setFormantBase(static_cast<float>(f0Hz / m.sr));  // サンプルレートに対する比で渡す
   (void)numChannels;
   m.stretch.process(in, n, out, n);
 }

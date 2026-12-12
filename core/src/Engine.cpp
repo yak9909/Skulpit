@@ -166,7 +166,7 @@ void Engine::processHop() {
   float* in[2] = {delayed_[0].data(), delayed_[numCh_ - 1].data()};
   float* out[2] = {shifted_[0].data(), shifted_[numCh_ - 1].data()};
   shifter_.process(in, out, numCh_, kHop, hs.voiced ? hs.ratio : 1.f, p.formantMode != FormantMode::None,
-                   p.formantShiftSemis);
+                   p.formantShiftSemis, hs.srcHz);
 
   // 4. 有声の度合いで、シフトした音と元の音（シフトの遅れに合わせたもの）を切り替える。
   //    いま出る音の時刻は、窓の中心から shiftOut だけ前
