@@ -97,8 +97,8 @@ std::vector<std::vector<float>> render(const Wav& in, const Params& p, TargetSou
     e.process(ptrs, nc, n);
     if (csv) {
       const PitchFrame f = e.lastDetected();
-      std::fprintf(csv, "%.4f,%.2f,%.3f,%.2f\n", (static_cast<double>(pos + n) - e.pitchLatencySamples()) / in.sr,
-                   f.f0Hz, f.voicedProb, e.lastTargetHz());
+      std::fprintf(csv, "%.4f,%.2f,%.3f,%.2f,%d\n", (static_cast<double>(pos + n) - e.pitchLatencySamples()) / in.sr,
+                   f.f0Hz, f.voicedProb, e.lastTargetHz(), e.lastLowOnly() ? 1 : 0);
     }
     if (detected) {
       const PitchFrame f = e.lastDetected();
@@ -188,7 +188,7 @@ int runCli(const std::vector<std::string>& args) {
   }
 
   std::FILE* csv = a.count("f0-csv") ? std::fopen(a["f0-csv"].c_str(), "w") : nullptr;
-  if (csv) std::fputs("time_sec,f0_hz,voiced,target_hz\n", csv);
+  if (csv) std::fputs("time_sec,f0_hz,voiced,target_hz,low_only\n", csv);
   auto ch = render(in, p, src, fixedNote, sineCenter, sineDepth, sinePeriod, notes, block, model, nullptr, csv);
   if (csv) std::fclose(csv);
   Wav out;

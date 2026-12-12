@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace skulpit {
 
@@ -9,8 +10,23 @@ namespace {
 float dbToGain(float db) { return std::pow(10.f, db / 20.f); }
 constexpr float kMaxRise = 2.f;  // 動かした音の電力の上限（元の音の 2 倍 = +3 dB）
 constexpr float kMaxPeakRise = 2.f;  // 動かした音の山の高さの上限（元の音の 2 倍 = +6 dB）
+constexpr int kVoteHops = 6;           // 多数決の範囲（前後それぞれ約 16 ms）
+constexpr int kEdgeHops = 24;          // 声の端を探す長さ（約 64 ms）
+constexpr float kEdgeMismatch = 0.4f;  // 低域の周期の食い違いがこれ未満なら、声が続いている
+constexpr float kEdgeFloor = 0.0063f;  // 声の低域の大きさの目安より 22 dB 以上小さければ、声とみなさない
+constexpr float kHissShare = 0.5f;     // 3 kHz より上の割合がこれを超えたら、高域はサ行などとみなして動かさない
+constexpr float kHissMismatch = 0.65f; // 高域の大きさの動きに、声の周期がこれ以上合わなければサ行などの雑音
+constexpr double kSplitHz = 3000.0;    // 低域だけ動かすときの境目
 constexpr int kSmootherLookahead = 28;  // 約 75 ms（48 kHz）
 } // namespace
+
+void Engine::Biquad::design(double hz, double sr, bool high) {
+  const double w = std::tan(std::numbers::pi * hz / sr), q = std::numbers::sqrt2, g = 1.0 / (1.0 + q * w + w * w);
+  b0 = b2 = static_cast<float>(high ? g : w * w * g);
+  b1 = (high ? -2.f : 2.f) * b0;
+  a1 = static_cast<float>(2.0 * (w * w - 1.0) * g);
+  a2 = static_cast<float>((1.0 - q * w + w * w) * g);
+}
 
 const Engine::HopInfo& Engine::hopAt(long k) const {
   const long newest = hopCount_ - 1 - pitchLatency_ / kHop;
@@ -42,7 +58,17 @@ void Engine::prepare(double sr, int maxBlock, int numChannels, const std::filesy
   shifter_.prepare(sr, numCh_);
   const int shiftLatency = shifter_.latencySamples();
   // シフトには、F0 が分かっている時刻の音を、その時刻の比率と一緒に入れる
-  latency_ = kHop + pitchLatency_ + shiftLatency;
+  firHalf_ = static_cast<int>(std::lround(sr * 1.5e-3));
+  fir_.resize(2 * firHalf_ + 1);
+  double firSum = 0;
+  for (int i = -firHalf_; i <= firHalf_; ++i) {
+    const double x = 2.0 * kSplitHz / sr * i * std::numbers::pi;
+    const double h = (i == 0 ? 1.0 : std::sin(x) / x) * (0.5 + 0.5 * std::cos(std::numbers::pi * i / (firHalf_ + 1)));
+    fir_[i + firHalf_] = static_cast<float>(h);
+    firSum += h;
+  }
+  for (float& h : fir_) h = static_cast<float>(h / firSum);
+  latency_ = kHop + pitchLatency_ + shiftLatency + firHalf_;
 
   inFifo_.assign(numCh_, std::vector<float>(kHop, 0.f));
   outFifo_.assign(numCh_, std::vector<float>(kHop, 0.f));
@@ -51,8 +77,22 @@ void Engine::prepare(double sr, int maxBlock, int numChannels, const std::filesy
   mono_.assign(kHop, 0.f);
   yinHist_.assign(yin_.frameLength(), 0.f);
   size_t ring = 1;
-  while (ring < static_cast<size_t>(detLatency_ + refiner_.frameLength() + 4 * kHop)) ring <<= 1;
+  while (ring < static_cast<size_t>(pitchLatency_ + refiner_.frameLength() + 4 * kHop)) ring <<= 1;
   monoRing_.assign(ring, 0.f);
+  lowRing_.assign(ring, 0.f);
+  envRing_.assign(ring, 0.f);
+  power_.assign(ring / kHop, HopPower{});
+  lowA_.design(1000.0, sr, false);
+  lowB_.design(1000.0, sr, false);
+  highF_.design(3000.0, sr, true);
+  envLow_.design(1000.0, sr, false);
+  envHigh_.design(60.0, sr, true);
+  size_t mix = 1;
+  while (mix < fir_.size()) mix <<= 1;
+  mixDry_.assign(numCh_, std::vector<float>(mix, 0.f));
+  mixDiff_.assign(numCh_, std::vector<float>(mix, 0.f));
+  gateRing_.assign(mix, 0.f);
+  lowGateRing_.assign(mix, 0.f);
   refineFrame_.assign(refiner_.frameLength(), 0.f);
   audioDelay_d_.resize(numCh_);
   dryDelay_d_.resize(numCh_);
@@ -81,6 +121,18 @@ void Engine::reset() {
   std::fill(yinHist_.begin(), yinHist_.end(), 0.f);
   std::fill(monoRing_.begin(), monoRing_.end(), 0.f);
   std::fill(hops_.begin(), hops_.end(), HopInfo{});
+  std::fill(lowRing_.begin(), lowRing_.end(), 0.f);
+  std::fill(power_.begin(), power_.end(), HopPower{});
+  std::fill(envRing_.begin(), envRing_.end(), 0.f);
+  for (auto* f : {&lowA_, &lowB_, &highF_, &envLow_, &envHigh_}) f->clear();
+  lastLowOnly_ = false;
+  for (auto& m : mixDry_) std::fill(m.begin(), m.end(), 0.f);
+  for (auto& m : mixDiff_) std::fill(m.begin(), m.end(), 0.f);
+  std::fill(gateRing_.begin(), gateRing_.end(), 0.f);
+  std::fill(lowGateRing_.begin(), lowGateRing_.end(), 0.f);
+  mixPos_ = 0;
+  lowPeak_ = edgeHz_ = lowGate_ = 0.f;
+  edgeRun_ = 0;
   monoCount_ = 0;
   fifoPos_ = 0;
   hopCount_ = 0;
@@ -110,14 +162,74 @@ void Engine::process(float* const* channels, int numChannels, int numSamples) {
   }
 }
 
+// 声の端を、低域の周期がはっきりしている間だけ延ばす。サ行が重なる所は lowOnly にする。
+PitchFrame Engine::extendEdge(PitchFrame pf, long j, bool& lowOnly) {
+  lowOnly = false;
+  if (j < 4) return pf;
+  const size_t mask = power_.size() - 1;
+  HopPower w;
+  for (long k = j - 3; k <= j + 3; ++k) {
+    const HopPower& q = power_[static_cast<size_t>(k) & mask];
+    w.all += q.all; w.low += q.low; w.high += q.high;
+  }
+  const long start = j * kHop + kHop / 2 - refiner_.frameLength() / 2;
+  // ring の、フレームの中心に合わせた所を、hz の近くの周期で調べる
+  auto periodic = [&](const std::vector<float>& ring, float hz, float& miss) {
+    for (int k = 0; k < refiner_.frameLength(); ++k)
+      refineFrame_[k] = ring[static_cast<size_t>(start + k) & (ring.size() - 1)];
+    return refiner_.refine(refineFrame_.data(), hz, &miss);
+  };
+  const bool high = w.high > kHissShare * w.all;
+  lowPeak_ = std::max(w.low, lowPeak_ * static_cast<float>(std::pow(10.0, -0.8 * kHop / sr_)));  // 8 dB/秒で下がる
+  if (pf.f0Hz > 0.f) {
+    if (high && start >= 0) {
+      // 高域が主でも、声の倍音なら声の周期で大きさが揺れる。揺れなければサ行などの雑音
+      float miss = 1.f;
+      periodic(envRing_, pf.f0Hz, miss);
+      lowOnly = smoother_.lastBridged() || miss > kHissMismatch;
+    }
+    edgeHz_ = pf.f0Hz;
+    edgeRun_ = 0;
+    return pf;
+  }
+  const bool loud = w.low > kEdgeFloor * lowPeak_ && w.low > 1e-6f;
+  const float ahead = smoother_.upcomingF0(kEdgeHops);
+  if (loud && start >= 0 && (ahead > 0.f || (edgeHz_ > 0.f && edgeRun_ < kEdgeHops))) {
+    float best = kEdgeMismatch, hz = 0.f;
+    auto tryHz = [&](float coarse) {
+      float miss = 1.f;
+      const float f = periodic(lowRing_, coarse, miss);
+      if (miss < best) { best = miss; hz = f; }
+    };
+    if (edgeHz_ > 0.f && edgeRun_ < kEdgeHops) tryHz(edgeHz_);
+    if (ahead > 0.f) tryHz(ahead);
+    if (hz > 0.f) {
+      edgeHz_ = hz;
+      ++edgeRun_;
+      lowOnly = high;
+      return PitchFrame{hz, 1.f, 1.f - best};
+    }
+  }
+  edgeHz_ = 0.f;
+  return pf;
+}
+
 void Engine::processHop() {
   const Params& p = params_;
+  HopPower pw;
   for (int i = 0; i < kHop; ++i) {
     float s = 0.f;
     for (int c = 0; c < numCh_; ++c) s += inFifo_[c][i];
     mono_[i] = s / static_cast<float>(numCh_);
+    const float lo = lowB_.push(lowA_.push(mono_[i])), hi = highF_.push(mono_[i]);
+    pw.all += mono_[i] * mono_[i];
+    pw.low += lo * lo;
+    pw.high += hi * hi;
+    envRing_[static_cast<size_t>(monoCount_) & (envRing_.size() - 1)] = envHigh_.push(envLow_.push(std::abs(hi)));
+    lowRing_[static_cast<size_t>(monoCount_) & (lowRing_.size() - 1)] = lo;
     monoRing_[static_cast<size_t>(monoCount_++) & (monoRing_.size() - 1)] = mono_[i];
   }
+  power_[static_cast<size_t>(hopCount_) & (power_.size() - 1)] = pw;
 
   // 1. 検出（AI → 測り直し、または YIN → 追跡）
   PitchFrame raw{};
@@ -146,19 +258,21 @@ void Engine::processHop() {
     raw = tracker_.push(cand, n, aper);
     raw.confidence = raw.f0Hz > 0.f ? std::max(raw.voicedProb, raw.confidence) : 0.f;
   }
-  const PitchFrame pf = smoother_.push(raw);
+  PitchFrame pf = smoother_.push(raw);
 
   // 2. 目標（hop j の時刻で計算する）
   const long j = hopCount_ - pitchLatency_ / kHop;
   ++hopCount_;
   if (j >= 0) {
     HopInfo h;
+    pf = extendEdge(pf, j, h.lowOnly);
     h.srcHz = pf.f0Hz;
     h.voiced = pf.f0Hz > 0.f;
     h.targetHz = target_.next(pf.f0Hz, p);
     h.ratio = (h.targetHz > 0.f && pf.f0Hz > 0.f) ? h.targetHz / pf.f0Hz : 1.f;
     hops_[static_cast<size_t>(j % kRing)] = h;
     lastFrame_ = pf;
+    lastLowOnly_ = h.lowOnly;
     lastTarget_ = h.targetHz;
   }
 
@@ -176,11 +290,23 @@ void Engine::processHop() {
 
   // 4. 有声の度合いで、シフトした音と元の音（シフトの遅れに合わせたもの）を切り替える。
   //    いま出る音の時刻は、シフトに入れた音から shifter の遅れだけ前
-  const HopInfo& ho = hopAt(j - shifter_.latencySamples() / kHop);
-  const float gateTarget = ho.voiced ? 1.f : 0.f;
+  const long jo = j - shifter_.latencySamples() / kHop;
+  const HopInfo& ho = hopAt(jo);
+  // 低域だけにするかは、前後の有声フレームの多数決で決める（細かい切り替わりを防ぐ）
+  int lowVotes = 0, votes = 0;
+  for (long k = jo - kVoteHops; k <= jo + kVoteHops; ++k) {
+    const HopInfo& h = hopAt(k);
+    votes += h.voiced;
+    lowVotes += h.voiced && h.lowOnly;
+  }
+  const bool lowOnly = 2 * lowVotes > votes;
+  // gate_ は全帯域、lowGate_ は低域の切り替え。サ行に声が重なる所では低域だけを動かす
+  const float gateTarget = ho.voiced && !lowOnly ? 1.f : 0.f, lowTarget = ho.voiced ? 1.f : 0.f;
+  const size_t mask = gateRing_.size() - 1;
   const float gv = dbToGain(p.voiceGainDb);
   for (int i = 0; i < kHop; ++i) {
     gate_ += std::clamp(gateTarget - gate_, -gateStep_, gateStep_);
+    lowGate_ += std::clamp(lowTarget - lowGate_, -gateStep_, gateStep_);
     float dry[2] = {0.f, 0.f}, pd = 0.f, ps = 0.f, kd = 0.f, ks = 0.f;
     for (int c = 0; c < numCh_; ++c) {
       dry[c] = dryDelay_d_[c].push(delayed_[c][i], shifter_.latencySamples());
@@ -196,7 +322,22 @@ void Engine::processHop() {
     shiftPeak_ = std::max(ks, shiftPeak_ * peakRelease_);
     float cap = shiftPow_ > kMaxRise * dryPow_ ? std::sqrt(kMaxRise * dryPow_ / shiftPow_) : 1.f;
     if (cap * shiftPeak_ > kMaxPeakRise * dryPeak_) cap = kMaxPeakRise * dryPeak_ / shiftPeak_;
-    for (int c = 0; c < numCh_; ++c) outFifo_[c][i] = gate_ * gv * cap * shifted_[c][i] + (1.f - gate_) * dry[c];
+    const size_t w = mixPos_ & mask, r = (mixPos_ - static_cast<size_t>(firHalf_)) & mask;  // r：フィルタの中心の時刻
+    gateRing_[w] = gate_;
+    lowGateRing_[w] = lowGate_;
+    const float g = gateRing_[r], extra = lowGateRing_[r] - g;
+    for (int c = 0; c < numCh_; ++c) {
+      mixDry_[c][w] = dry[c];
+      mixDiff_[c][w] = gv * cap * shifted_[c][i] - dry[c];
+      float y = mixDry_[c][r] + g * mixDiff_[c][r];
+      if (std::abs(extra) > 1e-4f) {
+        float low = 0.f;
+        for (size_t k = 0; k < fir_.size(); ++k) low += fir_[k] * mixDiff_[c][(mixPos_ - k) & mask];
+        y += extra * low;
+      }
+      outFifo_[c][i] = y;
+    }
+    ++mixPos_;
   }
 }
 

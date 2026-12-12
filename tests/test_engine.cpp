@@ -370,3 +370,43 @@ TEST_CASE("engine_low_quality_voice_is_shifted") {
   CHECK(voiced > 0.97 * total);
   CHECK(good > 0.95 * total);
 }
+
+TEST_CASE("engine_voice_under_sibilant_shifts_low_band_only") {
+  // サ行の強い雑音に声の出だしが重なる所：声（低域）は動き、雑音（高域）は元のまま残る
+  const double sr = 48000;
+  const int n = 48000, on = 19200, hissEnd = 22080;  // 声は 0.40 秒から、雑音は 0.30〜0.46 秒
+  const auto v = testsig::vowel(sr, 250, 1.0);
+  auto hiss = testsig::whiteNoise(n, 0.5f, 4);
+  for (int pass = 0; pass < 4; ++pass)  // 高域だけにする
+    for (int i = n - 1; i > 0; --i) hiss[i] = 0.5f * (hiss[i] - hiss[i - 1]);
+  std::vector<float> x(n, 0.f), hi(n, 0.f);
+  for (int i = 0; i < n; ++i) {
+    if (i >= on) x[i] += 0.5f * v[i];
+    if (i >= 14400 && i < hissEnd) { hi[i] = 8.f * hiss[i]; x[i] += hi[i]; }
+  }
+  Params p;
+  p.retuneMs = 0;
+  p.formantMode = FormantMode::None;
+  Engine e = makeEngine(sr, p, TargetSource::Fixed);
+  e.target().setFixedNote(hzToMidi(250.f) - 5.f);
+  const int lat = e.latencySamples();
+  x.resize(x.size() + lat, 0.f);
+  const auto y = runEngine(e, x, 512);
+  const size_t a = on + 480, b = hissEnd;  // 声が始まって 10 ms 後から、雑音の終わりまで
+  double oldE = 0, newE = 0;
+  for (int k = 1; k <= 3; ++k) {
+    oldE += toneEnergy(y, lat + a, lat + b, 250.0 * k, sr);
+    newE += toneEnergy(y, lat + a, lat + b, 250.0 * k * std::exp2(-5.0 / 12), sr);
+  }
+  // 高域は元の雑音と同じ（1 次の差分を 4 回とって高域だけを比べる）
+  auto high = [](std::vector<float> s) {
+    for (int pass = 0; pass < 4; ++pass) for (size_t i = s.size() - 1; i > 0; --i) s[i] -= s[i - 1];
+    return s;
+  };
+  const auto hy = high(y), hh = high(hi);
+  double xy = 0, xx = 0, yy = 0;
+  for (size_t i = a; i < b; ++i) { xy += hh[i] * hy[i + lat]; xx += hh[i] * hh[i]; yy += hy[i + lat] * hy[i + lat]; }
+  INFO("old/new dB " << 10 * std::log10(oldE / newE) << " high corr " << xy / std::sqrt(xx * yy));
+  CHECK(10 * std::log10(oldE / newE) < -3.0);
+  CHECK(xy / std::sqrt(xx * yy) > 0.9);
+}

@@ -16,6 +16,8 @@ public:
   void reset();
   PitchFrame push(const PitchFrame& raw);  // lookaheadFrames 前のフレームを返す
   int latencyFrames() const { return L_; }
+  bool lastBridged() const { return bridged_; }  // 直前に返したのが、途切れを補ったフレームか
+  float upcomingF0(int maxAhead);  // 直前に返したフレームより後の、最も近い有声の F0（無ければ 0）
 
 private:
   static constexpr int kRing = 128;
@@ -24,7 +26,7 @@ private:
   bool voicedFinal(long t);
   int L_ = 28;
   long n_ = 0;  // 入ったフレームの数
-  bool state_ = false;
+  bool state_ = false, bridged_ = false;
   std::vector<Slot> ring_;
 };
 

@@ -24,6 +24,7 @@ void PitchSmoother::reset() {
   std::fill(ring_.begin(), ring_.end(), Slot{});
   n_ = 0;
   state_ = false;
+  bridged_ = false;
 }
 
 bool PitchSmoother::voicedFinal(long t) {
@@ -65,6 +66,7 @@ PitchFrame PitchSmoother::push(const PitchFrame& raw) {
   }
 
   const long t = n_ - 1 - L_;
+  bridged_ = false;
   if (t < 0) return {};
   if (!voicedFinal(t)) return {};
   auto medOf = [&](long k) { return at(k).med != 0.f ? at(k).med : at(k).logF0; };
@@ -84,8 +86,16 @@ PitchFrame PitchSmoother::push(const PitchFrame& raw) {
     const float w = static_cast<float>(t - p) / static_cast<float>(q - p);
     lf = medOf(p) + w * (medOf(q) - medOf(p));
     conf = kEnter;
+    bridged_ = true;
   }
   return PitchFrame{std::exp2(lf), 1.f, conf};
+}
+
+float PitchSmoother::upcomingF0(int maxAhead) {
+  const long t = n_ - 1 - L_;
+  for (long k = std::max(0L, t + 1); k <= n_ - 1 && k <= t + maxAhead; ++k)
+    if (at(k).v && voicedFinal(k)) return std::exp2(at(k).med != 0.f ? at(k).med : at(k).logF0);
+  return 0.f;
 }
 
 } // namespace skulpit

@@ -9,7 +9,8 @@ public:
   void prepare(double sr, float minHz = 65.f, float maxHz = 1000.f);
   int frameLength() const { return frameLen_; }
   // frame: frameLength() 個。中心が検出フレームの中心。見つからなければ coarseHz を返す。
-  float refine(const float* frame, float coarseHz);
+  // mismatch には、いちばん合う周期での食い違い（0 = 完全に周期的、1 = 無関係）を入れる。
+  float refine(const float* frame, float coarseHz, float* mismatch = nullptr);
 
 private:
   double sr_ = 48000;

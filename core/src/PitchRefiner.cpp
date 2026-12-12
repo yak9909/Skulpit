@@ -15,7 +15,8 @@ void PitchRefiner::prepare(double sr, float minHz, float maxHz) {
   d_.assign(static_cast<size_t>(std::ceil(sr / minHz * 1.07)) + 8, 0.0);
 }
 
-float PitchRefiner::refine(const float* frame, float coarseHz) {
+float PitchRefiner::refine(const float* frame, float coarseHz, float* mismatch) {
+  if (mismatch) *mismatch = 1.f;
   if (coarseHz <= 0.f) return coarseHz;
   const double c = std::clamp(static_cast<double>(coarseHz), static_cast<double>(minHz_), static_cast<double>(maxHz_));
   const int lo = std::max(2, static_cast<int>(std::floor(sr_ / (c * 1.06))));
@@ -42,6 +43,7 @@ float PitchRefiner::refine(const float* frame, float coarseHz) {
     const double v = d[tau - (lo - 1)];
     if (v < best && v <= d[tau - lo] && v <= d[tau - lo + 2]) { best = v; bestTau = tau; }
   }
+  if (mismatch && bestTau >= 0) *mismatch = static_cast<float>(std::min(best, 1.0));
   if (bestTau < 0 || best > 0.5) return coarseHz;
   const double a = d[bestTau - lo], b = d[bestTau - lo + 1], cc = d[bestTau - lo + 2];
   const double den = a - 2 * b + cc;

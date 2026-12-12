@@ -13,6 +13,19 @@ constexpr float kSwitch = 5.f;                   // 声の有無が切り替わ�
 constexpr float kUnvoiced = -1.f, kConf = 8.f;   // 「声でない」の得点。確信度が高いほど下がる
 constexpr float kPeakFall = 8.f * 0.016f;        // 声の大きさの目安が下がる速さ（8 dB/秒）
 constexpr float kSilenceDb = -55.f;
+// 声の入っていない音でもモデルが出す、高さの偏り（tools/measure_idle_bias.py の出力）。分布から差し引く
+constexpr float kIdleBias[PitchPath::kBins] = {
+    0.37f, 0.90f, 0.69f, 0.59f, 0.76f, 0.63f, 0.54f, 0.71f, 0.77f, 0.69f,
+    0.80f, 1.05f, 0.90f, 0.80f, 1.00f, 1.04f, 1.08f, 1.36f, 1.48f, 1.43f,
+    1.31f, 1.29f, 1.10f, 1.00f, 0.90f, 0.83f, 0.68f, 0.68f, 0.64f, 0.73f,
+    0.69f, 0.76f, 0.71f, 0.65f, 0.65f, 0.85f, 0.85f, 0.73f, 0.63f, 0.47f,
+    0.31f, 0.48f, 0.45f, 0.41f, 0.47f, 0.76f, 0.65f, 0.29f, 0.26f, 0.18f,
+    0.42f, 1.22f, 1.43f, 0.78f, 0.38f, 0.54f, 0.35f, 0.27f, 0.45f, 0.36f,
+    0.36f, 0.33f, 0.28f, 0.34f, 0.10f, 0.07f, 0.15f, 0.05f, 0.00f, 0.06f,
+    0.15f, 0.14f, 0.08f, 0.38f, 0.42f, 0.25f, 1.02f, 1.89f, 2.06f, 1.98f,
+    1.92f, 2.36f, 1.72f, 1.80f, 2.21f, 1.96f, 1.88f, 1.97f, 2.04f, 1.71f,
+    1.82f, 2.45f, 2.17f, 1.97f, 2.62f,
+};
 } // namespace
 
 float PitchPath::hzOf(float bin) { return kMinHz * std::pow(kMaxHz / kMinHz, bin / (kBins - 1)); }
@@ -41,18 +54,19 @@ float PitchPath::hzAt(long t, int state) {
 
 float PitchPath::push(const float* logits, float confidence, float levelDb, float highShare) {
   Frame& f = at(n_);
-  float m = logits[0];
-  for (int i = 1; i < kBins; ++i) m = std::max(m, logits[i]);
+  std::array<float, kBins> z;
+  for (int i = 0; i < kBins; ++i) z[i] = logits[i] - kIdleBias[i];
+  const float m = *std::max_element(z.begin(), z.end());
   float sum = 0.f;
-  for (int i = 0; i < kBins; ++i) sum += std::exp(logits[i] - m);
+  for (int i = 0; i < kBins; ++i) sum += std::exp(z[i] - m);
   const float norm = m + std::log(sum);
-  for (int s = 0; s < kStates; ++s) f.lp[s] = logits[s + kLo] - norm;
+  for (int s = 0; s < kStates; ++s) f.lp[s] = z[s + kLo] - norm;
 
-  // 「声でない」の得点。直前までの声よりずっと小さい所と、高域が主な所（サ行など）は声でないほうに寄せる
+  // 「声でない」の得点。直前までの声よりずっと小さい所と、高域が主な所（サ行など。モデルに自信があるときは除く）は声でないほうに寄せる
   peakDb_ = std::max(levelDb, peakDb_ - kPeakFall);
   const float below = peakDb_ - levelDb;
   float uv = kUnvoiced - kConf * std::clamp(confidence, 0.f, 0.6f) + 3.f * std::clamp((below - 15.f) / 7.f, 0.f, 2.f) +
-             3.f * std::clamp((highShare - 0.35f) / 0.2f, 0.f, 1.f);
+             3.f * std::clamp((highShare - 0.35f) / 0.2f, 0.f, 1.f) * std::clamp(1.f - confidence / 0.4f, 0.f, 1.f);
   if (levelDb < kSilenceDb) uv = 20.f;
   f.nearVoice = below < 20.f && highShare < 0.35f && levelDb >= kSilenceDb;
 

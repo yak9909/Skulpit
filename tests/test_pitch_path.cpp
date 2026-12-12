@@ -74,3 +74,18 @@ TEST_CASE("path_rejects_noise_sibilant_and_background") {
   CHECK(after({dist(380, 4), 0.1f, -18.f, 0.8f}) == 0);                        // サ行（高域が主）
   CHECK(after({dist(82, 4), 0.2f, -42.f}) == 0);                               // 声よりずっと小さい背景のうなり
 }
+
+TEST_CASE("path_is_not_pulled_by_idle_bias") {
+  // モデルは自信が無いと 370〜380 Hz 付近に山を出す。313 → 157 Hz に下がる声が、その山に引かれないこと（test_B の 9.75 秒と同じ形）
+  std::vector<In> in;
+  std::vector<double> truth;
+  for (int i = 0; i < 12; ++i) { in.push_back({dist(330, 8), 0.8f}); truth.push_back(330); }
+  const double fall[] = {313, 297, 278, 256, 236, 209, 193, 178, 171, 158};
+  for (double f : fall) { in.push_back({dist(static_cast<float>(f), 6.f, 375, 7.f), 0.6f, -14.f, 0.7f}); truth.push_back(f); }
+  const auto out = run(in);
+  for (size_t i = 1; i + 1 < out.size(); ++i) {
+    INFO("frame " << i << " truth " << truth[i] << " got " << out[i]);
+    REQUIRE(out[i] > 0.f);
+    REQUIRE(std::abs(semis(out[i], truth[i])) < 1.5);
+  }
+}

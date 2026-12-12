@@ -28,6 +28,7 @@ public:
   bool usingModel() const { return useOnnx_; }
   PitchFrame lastDetected() const { return lastFrame_; }
   float lastTargetHz() const { return lastTarget_; }
+  bool lastLowOnly() const { return lastLowOnly_; }  // 低域だけを動かすフレームか
 
 private:
   struct Delay {
@@ -43,10 +44,25 @@ private:
       return y;
     }
   };
-  struct HopInfo { float srcHz = 0.f, targetHz = 0.f, ratio = 1.f; bool voiced = false; };
+  struct HopInfo { float srcHz = 0.f, targetHz = 0.f, ratio = 1.f; bool voiced = false, lowOnly = false; };  // lowOnly：低域だけ動かす
   static constexpr int kRing = 512;  // hops_ の長さ（シフトの出力の遅れ / kHop より長いこと）
 
+  // 2 次の IIR フィルタ
+  struct Biquad {
+    float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+    void design(double hz, double sr, bool high);
+    void clear() { z1 = z2 = 0.f; }
+    float push(float x) {
+      const float y = b0 * x + z1;
+      z1 = b1 * x - a1 * y + z2;
+      z2 = b2 * x - a2 * y;
+      return y;
+    }
+  };
+  struct HopPower { float all = 0.f, low = 0.f, high = 0.f; };
+
   void processHop();
+  PitchFrame extendEdge(PitchFrame pf, long j, bool& lowOnly);
   const HopInfo& hopAt(long k) const;
 
   double sr_ = 48000;
@@ -68,6 +84,19 @@ private:
   std::vector<std::vector<float>> inFifo_, outFifo_, delayed_, shifted_;
   std::vector<float> mono_, yinHist_, monoRing_, refineFrame_;
   long monoCount_ = 0;
+  // 声の端とサ行が重なる所の扱い
+  Biquad lowA_, lowB_, highF_, envLow_, envHigh_;
+  std::vector<float> lowRing_, envRing_;  // 低域の音と、高域の音の大きさの動き
+  std::vector<HopPower> power_;
+  float lowPeak_ = 0.f, edgeHz_ = 0.f;
+  int edgeRun_ = 0;
+  bool lastLowOnly_ = false;
+  int firHalf_ = 0;                 // 低域だけを取り出す直線位相フィルタの片側の長さ
+  std::vector<float> fir_;
+  std::vector<std::vector<float>> mixDry_, mixDiff_;
+  std::vector<float> gateRing_, lowGateRing_;
+  size_t mixPos_ = 0;
+  float lowGate_ = 0.f;
   std::vector<Delay> audioDelay_d_, dryDelay_d_;
   std::vector<HopInfo> hops_;
   HopInfo empty_{};
