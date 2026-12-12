@@ -6,6 +6,7 @@
 #include "AllocGuard.h"
 #include "TestSignals.h"
 #include "skulpit/PsolaShifter.h"
+#include "skulpit/StretchShifter.h"
 #include "skulpit/Types.h"
 
 using namespace skulpit;
@@ -94,6 +95,16 @@ TEST_CASE("psola_fast_glide_hits_target") {
   }
   INFO("worst " << worst);
   REQUIRE(worst > 0.85);
+}
+
+TEST_CASE("psola_fits_stretch_latency") {
+  // 方式を替えても遅れを同じにできること（PSOLA に要る長さが Stretch の遅れに収まる）
+  for (double sr : {22050.0, 44100.0, 48000.0, 96000.0, 192000.0}) {
+    StretchShifter s;
+    s.prepare(sr, 1);
+    INFO("sr " << sr << " psola " << PsolaShifter::minLatency(sr) << " stretch " << s.latencySamples());
+    CHECK(PsolaShifter::minLatency(sr) <= s.latencySamples());
+  }
 }
 
 TEST_CASE("psola_survives_odd_input") {

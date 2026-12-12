@@ -20,7 +20,7 @@ std::vector<float> run(const std::vector<float>& x, float ratio, int switchAt = 
     const float rt = (switchAt >= 0 && static_cast<int>(i) >= switchAt) ? ratio2 : ratio;
     const float* in[2] = {x.data() + i, x.data() + i};
     float* out[2] = {l.data() + i, r.data() + i};
-    s.process(in, out, rt, false, 0.f);
+    s.process(in, out, {rt, 0.f, true, 1.f, 0.f});
   }
   if (rightOut) *rightOut = r;
   return l;
@@ -55,7 +55,7 @@ TEST_CASE("stretch_latency") {
   for (size_t i = 0; i + kHop <= x.size(); i += kHop) {
     const float* in[1] = {x.data() + i};
     float* out[1] = {y.data() + i};
-    s.process(in, out, 1.f, false, 0.f);
+    s.process(in, out, {1.f, 0.f, true, 1.f, 0.f});
   }
   size_t peak = 0;
   for (size_t i = 0; i < y.size(); ++i) if (std::abs(y[i]) > std::abs(y[peak])) peak = i;
@@ -98,7 +98,7 @@ TEST_CASE("stretch_formant_base_uses_f0") {
     for (size_t i = 0; i + kHop <= x.size(); i += kHop) {
       const float* in[1] = {x.data() + i};
       float* out[1] = {y.data() + i};
-      s.process(in, out, r, true, 0.f, f0);
+      s.process(in, out, {r, f0, true, 0.f, 0.f});
     }
     return std::abs((band(y, 2000, 6000) - band(y, 60, 500)) - (band(ref, 2000, 6000) - band(ref, 60, 500)));
   };

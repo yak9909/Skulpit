@@ -33,7 +33,7 @@ struct Params {
   int   octaveShift = 0;           // -2..+2
   FormantMode formantMode = FormantMode::TrueEnvelope;
   float formantShiftSemis = 0.0f;  // -12..+12
-  float formantFollow = 0.0f;      // 0..1 F0 に少し追従させる量
+  float formantFollow = 0.0f;      // 0..1 声の質感を高さと一緒に動かす割合（formantMode が None なら 1 とみなす）
   float noiseSync = 0.7f;          // 0..1 声以外を周期になじませる量
   float voiceGainDb = 0.0f, residualGainDb = 0.0f;
   NoMidiMode noMidiMode = NoMidiMode::Scale;

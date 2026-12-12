@@ -1,6 +1,8 @@
 #pragma once
 #include <memory>
 
+#include "skulpit/Types.h"
+
 namespace skulpit {
 
 // 音の高さの移動。L/R をまとめて処理する。
@@ -18,11 +20,9 @@ public:
 
   void prepare(double sr, int numChannels);
   void reset();
-  // ちょうど kHop サンプルを処理する。ratio は、いま渡す in の時刻の比率。
-  // formantCompensate なら声の質感を保つ（formantSemis だけずらす）。
-  // f0Hz は in の F0。声の質感を読み取る細かさの基準になる（0 なら自動）。
-  void process(const float* const* in, float* const* out, float ratio, bool formantCompensate, float formantSemis,
-               float f0Hz = 0.f);
+  // ちょうど kHop サンプルを処理する。control は、いま渡す in の時刻のもの（voiced は使わない）。
+  // f0Hz は声の質感を読み取る細かさの基準になる（0 なら自動）。
+  void process(const float* const* in, float* const* out, const ShiftControl& control);
   int latencySamples() const;
 
 private:

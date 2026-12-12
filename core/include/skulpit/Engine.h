@@ -6,6 +6,7 @@
 #include "skulpit/PitchRefiner.h"
 #include "skulpit/PitchSmoother.h"
 #include "skulpit/PitchTracker.h"
+#include "skulpit/PsolaShifter.h"
 #include "skulpit/StretchShifter.h"
 #include "skulpit/TargetPitch.h"
 #include "skulpit/Types.h"
@@ -62,6 +63,8 @@ private:
   struct HopPower { float all = 0.f, low = 0.f, high = 0.f; };
 
   void processHop();
+  void shiftHop(const HopInfo& now);
+  void runShifter(ShiftMode mode, float* const* out, const HopInfo& now);
   PitchFrame extendEdge(PitchFrame pf, long j, bool& lowOnly);
   const HopInfo& hopAt(long k) const;
 
@@ -75,13 +78,17 @@ private:
   PitchRefiner refiner_;
   PitchSmoother smoother_;
   TargetPitch target_;
-  StretchShifter shifter_;
+  StretchShifter stretch_;
+  PsolaShifter psola_;
+  ShiftMode mode_ = ShiftMode::Psola, nextMode_ = ShiftMode::Psola;  // 使用中の方式と、準備中の方式
+  int warmHops_ = 0;       // 準備中の方式に音を入れた回数。0 は準備中のものが無い
+  float modeFade_ = 0.f;   // 準備中の方式へ移った割合
   // 遅れ（サンプル）
-  int detLatency_ = 0, pitchLatency_ = 0, latency_ = 0;
+  int detLatency_ = 0, pitchLatency_ = 0, shiftLatency_ = 0, latency_ = 0;  // shiftLatency_ はどの方式でも同じ
   long hopCount_ = 0;
   // バッファ
   int fifoPos_ = 0;
-  std::vector<std::vector<float>> inFifo_, outFifo_, delayed_, shifted_;
+  std::vector<std::vector<float>> inFifo_, outFifo_, delayed_, shifted_, shiftedNext_;
   std::vector<float> mono_, yinHist_, monoRing_, refineFrame_;
   long monoCount_ = 0;
   // 声の端とサ行が重なる所の扱い

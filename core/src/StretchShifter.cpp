@@ -8,8 +8,6 @@
 #include <numbers>
 #include <vector>
 
-#include "skulpit/Types.h"
-
 namespace skulpit {
 
 namespace {
@@ -20,9 +18,9 @@ constexpr int kHopRing = 1024;  // hop ごとの情報の履歴
 
 // t：元の時間。u：読む速さを変えたあとの時間。比率 r の区間では、u が 1 進むと t が r 進む。
 struct StretchShifter::Impl {
-  struct Hop { double u = 0.0; float ratio = 1.f, f0 = 0.f; };  // u は hop の頭の時刻
+  struct Hop { double u = 0.0; float ratio = 1.f, f0 = 0.f, formant = 1.f; };  // u は hop の頭の時刻。formant は質感の補正
 
-  signalsmith::stretch::SignalsmithStretch<float> stretch;
+  signalsmith::stretch::SignalsmithStretch<float> stretch{1L};  // 乱数の種を固定し、書き出すたびに同じ音にする
   double sr = 48000;
   int channels = 1;
   int look = 0;        // 先読み（hop）。比率 kMaxRatio でも窓の半分を先に読める長さ
@@ -90,7 +88,7 @@ void StretchShifter::reset() {
   m.stretch.reset();
   for (auto& r : m.ring) std::fill(r.begin(), r.end(), 0.f);
   // 始まりより前は、比率 1 の無音が続いていたとみなす
-  for (int64_t h = -kHopRing; h < 0; ++h) m.at(h) = {static_cast<double>(h * kHop), 1.f, 0.f};
+  for (int64_t h = -kHopRing; h < 0; ++h) m.at(h) = {static_cast<double>(h * kHop), 1.f, 0.f, 1.f};
   m.hop = 0;
   m.uEnd = 0.0;
   m.fed = static_cast<int64_t>(-m.look) * kHop + m.stretch.inputLatency();
@@ -99,14 +97,15 @@ void StretchShifter::reset() {
 
 int StretchShifter::latencySamples() const { return impl_->look * kHop + impl_->stretch.outputLatency(); }
 
-void StretchShifter::process(const float* const* in, float* const* out, float ratio, bool formantCompensate,
-                             float formantSemis, float f0Hz) {
+void StretchShifter::process(const float* const* in, float* const* out, const ShiftControl& k) {
   Impl& m = *impl_;
-  ratio = std::clamp(ratio, kMinRatio, kMaxRatio);
+  const float ratio = std::clamp(k.ratio, kMinRatio, kMaxRatio);
   const size_t mask = m.ring[0].size() - 1;
   for (int c = 0; c < m.channels; ++c)
     for (int i = 0; i < kHop; ++i) m.ring[c][static_cast<size_t>(m.hop * kHop + i) & mask] = in[c][i];
-  m.at(m.hop) = {m.uEnd, ratio, f0Hz};
+  // 速さを変えると声の質感も ratio 倍に動くので、追従させない分だけ逆に戻す
+  const float formant = std::pow(ratio, std::clamp(k.formantFollow, 0.f, 1.f) - 1.f) * std::exp2(k.formantSemis / 12.f);
+  m.at(m.hop) = {m.uEnd, ratio, k.f0Hz, formant};
   m.uEnd += kHop / static_cast<double>(ratio);
 
   // 窓の中心が hop c の終わりに来るところまで、速さを変えて読む
@@ -123,9 +122,7 @@ void StretchShifter::process(const float* const* in, float* const* out, float ra
   }
 
   const Impl::Hop& hc = m.at(c);
-  // 速さを変えたぶん声の質感も ratio 倍に動いているので、保つときは逆に戻す
-  const float shift = std::exp2(formantSemis / 12.f);
-  m.stretch.setFormantFactor(formantCompensate ? shift / hc.ratio : shift, false);
+  m.stretch.setFormantFactor(hc.formant, false);
   m.stretch.setFormantBase(static_cast<float>(hc.f0 * hc.ratio / m.sr));  // サンプルレートに対する比で渡す
   float* w[2] = {m.warped[0].data(), m.warped[m.channels - 1].data()};
   m.stretch.process(w, n, out, kHop);

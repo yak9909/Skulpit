@@ -17,6 +17,7 @@ constexpr float kEdgeFloor = 0.0063f;  // 声の低域の大きさの目安よ�
 constexpr float kHissShare = 0.5f;     // 3 kHz より上の割合がこれを超えたら、高域はサ行などとみなして動かさない
 constexpr float kHissMismatch = 0.65f; // 高域の大きさの動きに、声の周期がこれ以上合わなければサ行などの雑音
 constexpr double kSplitHz = 3000.0;    // 低域だけ動かすときの境目
+constexpr int kWarmLatencies = 2;       // 方式を替えるとき、新しいほうを裏で動かす長さ（シフトの遅れの何倍か）
 constexpr int kSmootherLookahead = 28;  // 約 75 ms（48 kHz）
 } // namespace
 
@@ -55,8 +56,10 @@ void Engine::prepare(double sr, int maxBlock, int numChannels, const std::filesy
   pitchLatency_ = detLatency_ + smoother_.latencyFrames() * kHop;
   target_.prepare(sr, kHop);
 
-  shifter_.prepare(sr, numCh_);
-  const int shiftLatency = shifter_.latencySamples();
+  // 遅れは長いほう（Stretch）にそろえる。方式を切り替えても遅れは変わらない
+  stretch_.prepare(sr, numCh_);
+  shiftLatency_ = stretch_.latencySamples();
+  psola_.prepare(sr, numCh_, shiftLatency_);
   // シフトには、F0 が分かっている時刻の音を、その時刻の比率と一緒に入れる
   firHalf_ = static_cast<int>(std::lround(sr * 1.5e-3));
   fir_.resize(2 * firHalf_ + 1);
@@ -68,12 +71,13 @@ void Engine::prepare(double sr, int maxBlock, int numChannels, const std::filesy
     firSum += h;
   }
   for (float& h : fir_) h = static_cast<float>(h / firSum);
-  latency_ = kHop + pitchLatency_ + shiftLatency + firHalf_;
+  latency_ = kHop + pitchLatency_ + shiftLatency_ + firHalf_;
 
   inFifo_.assign(numCh_, std::vector<float>(kHop, 0.f));
   outFifo_.assign(numCh_, std::vector<float>(kHop, 0.f));
   delayed_.assign(numCh_, std::vector<float>(kHop, 0.f));
   shifted_.assign(numCh_, std::vector<float>(kHop, 0.f));
+  shiftedNext_ = shifted_;
   mono_.assign(kHop, 0.f);
   yinHist_.assign(yin_.frameLength(), 0.f);
   size_t ring = 1;
@@ -98,7 +102,7 @@ void Engine::prepare(double sr, int maxBlock, int numChannels, const std::filesy
   dryDelay_d_.resize(numCh_);
   for (int c = 0; c < numCh_; ++c) {
     audioDelay_d_[c].init(pitchLatency_);
-    dryDelay_d_[c].init(shiftLatency);
+    dryDelay_d_[c].init(shiftLatency_);
   }
   hops_.assign(kRing, HopInfo{});
   gateStep_ = static_cast<float>(1.0 / (0.010 * sr));  // 10 ms で切り替える
@@ -113,7 +117,11 @@ void Engine::reset() {
   tracker_.reset();
   smoother_.reset();
   target_.reset();
-  shifter_.reset();
+  stretch_.reset();
+  psola_.reset();
+  mode_ = params_.shiftMode;
+  warmHops_ = 0;
+  modeFade_ = 0.f;
   for (auto& d : audioDelay_d_) d.clear();
   for (auto& d : dryDelay_d_) d.clear();
   for (auto& f : inFifo_) std::fill(f.begin(), f.end(), 0.f);
@@ -214,6 +222,54 @@ PitchFrame Engine::extendEdge(PitchFrame pf, long j, bool& lowOnly) {
   return pf;
 }
 
+void Engine::runShifter(ShiftMode mode, float* const* out, const HopInfo& now) {
+  const float* in[2] = {delayed_[0].data(), delayed_[numCh_ - 1].data()};
+  ShiftControl k;
+  k.formantFollow = params_.formantMode == FormantMode::None ? 1.f : params_.formantFollow;
+  k.formantSemis = params_.formantShiftSemis;
+  k.voiced = now.voiced;
+  if (mode == ShiftMode::Psola) {
+    k.ratio = now.ratio;
+    k.f0Hz = now.srcHz;
+    psola_.process(in, out, k);
+  } else {
+    // 声の切れ目では直前の比率を保ち、余韻が元の高さに戻らないようにする
+    k.ratio = heldRatio_;
+    k.f0Hz = heldHz_;
+    stretch_.process(in, out, k);
+  }
+}
+
+// 選ばれた方式だけを動かす。途中で方式が変わったら、新しいほうに遅れの分の音がたまるまで裏で動かし、
+// それから 10 ms で移る（声が途切れないように）
+void Engine::shiftHop(const HopInfo& now) {
+  float* out[2] = {shifted_[0].data(), shifted_[numCh_ - 1].data()};
+  if (hopCount_ == 1) mode_ = params_.shiftMode;  // 最初の音の前なら、そのまま替える
+  runShifter(mode_, out, now);
+  if (modeFade_ <= 0.f && params_.shiftMode != (warmHops_ > 0 ? nextMode_ : mode_)) {
+    warmHops_ = 0;
+    if (params_.shiftMode != mode_) {
+      nextMode_ = params_.shiftMode;
+      if (nextMode_ == ShiftMode::Psola) psola_.reset();
+      else stretch_.reset();
+      warmHops_ = 1;
+    }
+  }
+  if (warmHops_ == 0) return;
+  float* next[2] = {shiftedNext_[0].data(), shiftedNext_[numCh_ - 1].data()};
+  runShifter(nextMode_, next, now);
+  if (++warmHops_ <= kWarmLatencies * shiftLatency_ / kHop) return;
+  for (int i = 0; i < kHop; ++i) {
+    modeFade_ = std::min(1.f, modeFade_ + gateStep_);
+    for (int c = 0; c < numCh_; ++c) shifted_[c][i] += modeFade_ * (shiftedNext_[c][i] - shifted_[c][i]);
+  }
+  if (modeFade_ >= 1.f) {
+    mode_ = nextMode_;
+    warmHops_ = 0;
+    modeFade_ = 0.f;
+  }
+}
+
 void Engine::processHop() {
   const Params& p = params_;
   HopPower pw;
@@ -276,7 +332,7 @@ void Engine::processHop() {
     lastTarget_ = h.targetHz;
   }
 
-  // 3. 全帯域をシフト。声の切れ目では直前の比率を保ち、余韻が元の高さに戻らないようにする
+  // 3. 全帯域をシフト
   const HopInfo& hs = hopAt(j);
   if (hs.voiced) {
     heldRatio_ = hs.ratio;
@@ -284,13 +340,11 @@ void Engine::processHop() {
   }
   for (int c = 0; c < numCh_; ++c)
     for (int i = 0; i < kHop; ++i) delayed_[c][i] = audioDelay_d_[c].push(inFifo_[c][i], pitchLatency_);
-  const float* in[2] = {delayed_[0].data(), delayed_[numCh_ - 1].data()};
-  float* out[2] = {shifted_[0].data(), shifted_[numCh_ - 1].data()};
-  shifter_.process(in, out, heldRatio_, p.formantMode != FormantMode::None, p.formantShiftSemis, heldHz_);
+  shiftHop(hs);
 
   // 4. 有声の度合いで、シフトした音と元の音（シフトの遅れに合わせたもの）を切り替える。
-  //    いま出る音の時刻は、シフトに入れた音から shifter の遅れだけ前
-  const long jo = j - shifter_.latencySamples() / kHop;
+  //    いま出る音の時刻は、シフトに入れた音からシフトの遅れだけ前
+  const long jo = j - shiftLatency_ / kHop;
   const HopInfo& ho = hopAt(jo);
   // 低域だけにするかは、前後の有声フレームの多数決で決める（細かい切り替わりを防ぐ）
   int lowVotes = 0, votes = 0;
@@ -309,7 +363,7 @@ void Engine::processHop() {
     lowGate_ += std::clamp(lowTarget - lowGate_, -gateStep_, gateStep_);
     float dry[2] = {0.f, 0.f}, pd = 0.f, ps = 0.f, kd = 0.f, ks = 0.f;
     for (int c = 0; c < numCh_; ++c) {
-      dry[c] = dryDelay_d_[c].push(delayed_[c][i], shifter_.latencySamples());
+      dry[c] = dryDelay_d_[c].push(delayed_[c][i], shiftLatency_);
       pd += dry[c] * dry[c];
       ps += shifted_[c][i] * shifted_[c][i];
       kd = std::max(kd, std::abs(dry[c]));

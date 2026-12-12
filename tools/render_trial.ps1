@@ -9,13 +9,22 @@ $inDir = Join-Path $root 'test-audio'
 $outDir = Join-Path $inDir "out/$Name"
 New-Item -ItemType Directory -Force $outDir | Out-Null
 
+# シフトの方式。番号は聞き比べ（shift1）と同じ
+$methods = @(
+  @{ Name = '1_stretch_move'; Args = '--shift', 'stretch', '--formant-follow', '1' }
+  @{ Name = '2_psola_keep'; Args = '--shift', 'psola', '--formant-follow', '0' }
+  @{ Name = '3_psola_mid'; Args = '--shift', 'psola', '--formant-follow', '0.35' }
+  @{ Name = '4_psola_move'; Args = '--shift', 'psola', '--formant-follow', '1' }
+  @{ Name = '1b_stretch_keep'; Args = '--shift', 'stretch', '--formant-follow', '0' }
+)
+
 foreach ($file in 'test_A', 'test_B') {
   $in = Join-Path $inDir "$file.wav"
   if (-not (Test-Path $in)) { Write-Warning "$in がありません"; continue }
   foreach ($depth in 12, 5) {
-    foreach ($formant in 'none', 'true') {
-      $out = Join-Path $outDir "${file}_sine${depth}_formant-$formant.wav"
-      & $cli --in $in --out $out --target sine --sine-center auto --sine-depth $depth --sine-period 4 --formant $formant --level -23
+    foreach ($m in $methods) {
+      $out = Join-Path $outDir "$($file.Substring(5))_sine${depth}_$($m.Name).wav"
+      & $cli --in $in --out $out --target sine --sine-center auto --sine-depth $depth --sine-period 4 @($m.Args) --level -23
       if ($LASTEXITCODE -ne 0) { throw "skulpit-cli が失敗しました: $file depth $depth" }
       Write-Host "書き出し: $out"
     }

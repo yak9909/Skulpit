@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <chrono>
 #include <cmath>
 #include <numbers>
@@ -26,8 +27,9 @@ std::vector<float> runEngine(Engine& e, std::vector<float> x, int block, uint32_
   return x;
 }
 
-Params bypassParams() {
+Params bypassParams(ShiftMode mode) {
   Params p;
+  p.shiftMode = mode;
   p.noMidiMode = NoMidiMode::Bypass;
   p.formantMode = FormantMode::None;
   return p;
@@ -43,8 +45,10 @@ Engine makeEngine(double sr, const Params& p, TargetSource src) {
 } // namespace
 
 TEST_CASE("engine_latency_matches_measured") {
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  INFO("mode " << static_cast<int>(mode));
   for (double sr : {44100.0, 48000.0, 96000.0}) {
-    Engine e = makeEngine(sr, bypassParams(), TargetSource::Midi);
+    Engine e = makeEngine(sr, bypassParams(mode), TargetSource::Midi);
     const int lat = e.latencySamples();
     std::vector<float> x(static_cast<size_t>(lat + sr), 0.f);
     x[1000] = 1.f;
@@ -58,8 +62,11 @@ TEST_CASE("engine_latency_matches_measured") {
 }
 
 TEST_CASE("engine_block_size_invariance") {
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  INFO("mode " << static_cast<int>(mode));
   auto x = testsig::vowel(48000, 160, 1.5);
   Params p;
+  p.shiftMode = mode;
   Engine a = makeEngine(48000, p, TargetSource::Fixed);
   a.target().setFixedNote(62);
   Engine b = makeEngine(48000, p, TargetSource::Fixed);
@@ -71,8 +78,11 @@ TEST_CASE("engine_block_size_invariance") {
 }
 
 TEST_CASE("engine_hits_fixed_target") {
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  INFO("mode " << static_cast<int>(mode));
   auto x = testsig::vowel(48000, 150, 2.0);
   Params p;
+  p.shiftMode = mode;
   p.retuneMs = 0;
   Engine e = makeEngine(48000, p, TargetSource::Fixed);
   e.target().setFixedNote(60);
@@ -85,8 +95,11 @@ TEST_CASE("engine_hits_fixed_target") {
 }
 
 TEST_CASE("engine_sine_target") {
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  INFO("mode " << static_cast<int>(mode));
   auto x = testsig::vowel(48000, 150, 4.0);
   Params p;
+  p.shiftMode = mode;
   p.retuneMs = 0;
   Engine e = makeEngine(48000, p, TargetSource::Sine);
   e.target().setSine(60, 12, 4);
@@ -106,9 +119,12 @@ TEST_CASE("engine_sine_target") {
 }
 
 TEST_CASE("engine_stereo_identical") {
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  INFO("mode " << static_cast<int>(mode));
   auto x = testsig::vowel(48000, 170, 1.0);
   Engine e;
   e.prepare(48000, 512, 2, SKULPIT_MODEL_PATH);
+  e.setParams({.shiftMode = mode});
   e.target().setSource(TargetSource::Fixed);
   e.target().setFixedNote(64);
   auto l = x, r = x;
@@ -120,8 +136,11 @@ TEST_CASE("engine_stereo_identical") {
 }
 
 TEST_CASE("engine_no_alloc_in_process") {
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  INFO("mode " << static_cast<int>(mode));
   Engine e;
   e.prepare(48000, 512, 2, SKULPIT_MODEL_PATH);
+  e.setParams({.shiftMode = mode});
   e.target().setSource(TargetSource::Fixed);
   e.target().setFixedNote(64);
   auto x = testsig::vowel(48000, 170, 1.2);
@@ -135,11 +154,13 @@ TEST_CASE("engine_no_alloc_in_process") {
 }
 
 TEST_CASE("engine_silence_and_dc_are_safe") {
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  INFO("mode " << static_cast<int>(mode));
   std::vector<std::vector<float>> inputs = {std::vector<float>(48000, 0.f),
                                             testsig::whiteNoise(48000, 3e-5f, 5),
                                             std::vector<float>(48000, 0.5f)};
   for (auto& x : inputs) {
-    Engine e = makeEngine(48000, Params{}, TargetSource::Fixed);
+    Engine e = makeEngine(48000, Params{.shiftMode = mode}, TargetSource::Fixed);
     e.target().setFixedNote(60);
     float inPeak = 0;
     for (float v : x) inPeak = std::max(inPeak, std::abs(v));
@@ -152,7 +173,9 @@ TEST_CASE("engine_silence_and_dc_are_safe") {
 }
 
 TEST_CASE("engine_reset_clears_state") {
-  Engine e = makeEngine(48000, Params{}, TargetSource::Fixed);
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  INFO("mode " << static_cast<int>(mode));
+  Engine e = makeEngine(48000, Params{.shiftMode = mode}, TargetSource::Fixed);
   e.target().setFixedNote(60);
   runEngine(e, testsig::vowel(48000, 150, 1.0), 512);
   e.reset();
@@ -164,8 +187,11 @@ TEST_CASE("engine_reset_clears_state") {
 
 TEST_CASE("engine_realtime_budget") {
 #ifdef NDEBUG
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  INFO("mode " << static_cast<int>(mode));
   Engine e;
   e.prepare(48000, 512, 2, SKULPIT_MODEL_PATH);
+  e.setParams({.shiftMode = mode});
   e.target().setSource(TargetSource::Fixed);
   e.target().setFixedNote(64);
   auto x = testsig::vowel(48000, 170, 10.0);
@@ -210,9 +236,12 @@ double toneEnergy(const std::vector<float>& y, size_t a, size_t b, double hz, do
 } // namespace
 
 TEST_CASE("engine_no_original_pitch_left") {
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  INFO("mode " << static_cast<int>(mode));
   // 150 Hz の母音を +7 半音（約 224.7 Hz）へ。元の倍音（150 の倍数）が新しい倍音より 30 dB 以上小さいこと
   auto x = testsig::vowel(48000, 150, 2.0);
   Params p;
+  p.shiftMode = mode;
   p.retuneMs = 0;
   p.formantMode = FormantMode::None;
   Engine e = makeEngine(48000, p, TargetSource::Fixed);
@@ -231,6 +260,8 @@ TEST_CASE("engine_no_original_pitch_left") {
 }
 
 TEST_CASE("engine_voicing_crossfade_no_double") {
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  INFO("mode " << static_cast<int>(mode));
   // 母音 0.6 秒 → 白色雑音 0.6 秒 → 母音 0.6 秒。雑音の区間は元の雑音そのもの（相関 > 0.99）
   auto v = testsig::vowel(48000, 160, 0.6);
   auto nz = testsig::whiteNoise(static_cast<int>(v.size()), 0.2f, 21);
@@ -238,6 +269,7 @@ TEST_CASE("engine_voicing_crossfade_no_double") {
   x.insert(x.end(), nz.begin(), nz.end());
   x.insert(x.end(), v.begin(), v.end());
   Params p;
+  p.shiftMode = mode;
   p.retuneMs = 0;
   Engine e = makeEngine(48000, p, TargetSource::Fixed);
   e.target().setFixedNote(67);
@@ -252,6 +284,8 @@ TEST_CASE("engine_voicing_crossfade_no_double") {
 }
 
 TEST_CASE("engine_gate_timing_at_boundaries") {
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  INFO("mode " << static_cast<int>(mode));
   // 切り替えの時刻が音とそろっていること。雑音→母音の直後に元の声が漏れず、母音→雑音の直後は元の雑音に戻る
   for (double sr : {44100.0, 48000.0, 96000.0}) {
     auto v = testsig::vowel(sr, 160, 0.6);
@@ -260,6 +294,7 @@ TEST_CASE("engine_gate_timing_at_boundaries") {
     x.insert(x.end(), nz.begin(), nz.end());
     x.insert(x.end(), v.begin(), v.end());
     Params p;
+    p.shiftMode = mode;
     p.retuneMs = 0;
     p.formantMode = FormantMode::None;
     Engine e = makeEngine(sr, p, TargetSource::Fixed);
@@ -283,6 +318,8 @@ TEST_CASE("engine_gate_timing_at_boundaries") {
 }
 
 TEST_CASE("engine_fast_glide_keeps_target") {
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  INFO("mode " << static_cast<int>(mode));
   // 声が 0.12 秒で 215 → 135 Hz に落ちても、出力は目標の高さのまま（元の下がり方が残らない）
   for (double sr : {44100.0, 48000.0}) {
     std::vector<float> f0;
@@ -292,6 +329,7 @@ TEST_CASE("engine_fast_glide_keeps_target") {
     }
     auto x = testsig::vowelContour(sr, f0);
     Params p;
+    p.shiftMode = mode;
     p.retuneMs = 0;
     p.formantMode = FormantMode::None;
     Engine e = makeEngine(sr, p, TargetSource::Fixed);
@@ -323,6 +361,8 @@ TEST_CASE("engine_fast_glide_keeps_target") {
 }
 
 TEST_CASE("engine_formant_keeps_level") {
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  INFO("mode " << static_cast<int>(mode));
   // 高域の無い録音（11 kHz 標本化相当）の高い声を大きく下げても、補正が雑音を持ち上げて音量が跳ねない
   const double sr = 44100;
   std::vector<float> f0;
@@ -334,6 +374,7 @@ TEST_CASE("engine_formant_keeps_level") {
     x[i] = std::clamp(8.f * (a + static_cast<float>(i % 4) * 0.25f * (b - a)), -0.9f, 0.9f);  // 振り切れた録音
   }
   Params p;
+  p.shiftMode = mode;
   p.retuneMs = 0;
   Engine e = makeEngine(sr, p, TargetSource::Fixed);
   e.target().setFixedNote(53);
@@ -372,6 +413,8 @@ TEST_CASE("engine_low_quality_voice_is_shifted") {
 }
 
 TEST_CASE("engine_voice_under_sibilant_shifts_low_band_only") {
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  INFO("mode " << static_cast<int>(mode));
   // サ行の強い雑音に声の出だしが重なる所：声（低域）は動き、雑音（高域）は元のまま残る
   const double sr = 48000;
   const int n = 48000, on = 19200, hissEnd = 22080;  // 声は 0.40 秒から、雑音は 0.30〜0.46 秒
@@ -385,6 +428,7 @@ TEST_CASE("engine_voice_under_sibilant_shifts_low_band_only") {
     if (i >= 14400 && i < hissEnd) { hi[i] = 8.f * hiss[i]; x[i] += hi[i]; }
   }
   Params p;
+  p.shiftMode = mode;
   p.retuneMs = 0;
   p.formantMode = FormantMode::None;
   Engine e = makeEngine(sr, p, TargetSource::Fixed);
@@ -409,4 +453,40 @@ TEST_CASE("engine_voice_under_sibilant_shifts_low_band_only") {
   INFO("old/new dB " << 10 * std::log10(oldE / newE) << " high corr " << xy / std::sqrt(xx * yy));
   CHECK(10 * std::log10(oldE / newE) < -3.0);
   CHECK(xy / std::sqrt(xx * yy) > 0.9);
+}
+
+TEST_CASE("engine_mode_switch_keeps_voice") {
+  // 声の途中で方式を替えても、途切れず、目標の高さのままで、メモリの確保もしない
+  const ShiftMode first = GENERATE(ShiftMode::Stretch, ShiftMode::Psola);
+  const ShiftMode second = first == ShiftMode::Stretch ? ShiftMode::Psola : ShiftMode::Stretch;
+  auto x = testsig::vowel(48000, 150, 4.0);
+  Params p;
+  p.retuneMs = 0;
+  p.shiftMode = first;
+  Engine e = makeEngine(48000, p, TargetSource::Fixed);
+  e.target().setFixedNote(57);
+  const int lat = e.latencySamples();
+  x.resize((x.size() + lat) / 512 * 512, 0.f);
+  long allocs = 0;
+  {
+    const AllocGuard g;
+    for (size_t i = 0; i < x.size(); i += 512) {
+      if (i == 512 * 150) { p.shiftMode = second; e.setParams(p); }
+      float* ch[1] = {x.data() + i};
+      e.process(ch, 1, 512);
+    }
+    allocs = g.count();
+  }
+  CHECK(allocs == 0);
+  // 20 ms ごとの大きさと、目標の 1 周期だけずらした自分自身との一致度
+  const int lag = static_cast<int>(std::lround(48000 / midiToHz(57)));
+  double quiet = 1e9, loud = 0, worst = 1;
+  for (size_t a = lat + 24000; a + 1200 < x.size() - 24000; a += 480) {
+    double xy = 0, xx = 1e-12, yy = 1e-12;
+    for (int i = 0; i < 960; ++i) { xy += x[a + i] * x[a + i + lag]; xx += x[a + i] * x[a + i]; yy += x[a + i + lag] * x[a + i + lag]; }
+    quiet = std::min(quiet, xx); loud = std::max(loud, xx); worst = std::min(worst, xy / std::sqrt(xx * yy));
+  }
+  INFO("level range dB " << 10 * std::log10(loud / quiet) << " worst " << worst);
+  CHECK(10 * std::log10(loud / quiet) < 9.0);
+  CHECK(worst > 0.8);
 }
