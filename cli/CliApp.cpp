@@ -1,8 +1,5 @@
 #include "CliApp.h"
 
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-
 #define DR_WAV_IMPLEMENTATION
 #include <dr_wav.h>
 
@@ -16,6 +13,7 @@
 
 #include "MidiFile.h"
 #include "skulpit/Engine.h"
+#include "skulpit/OnnxRuntime.h"
 #include "skulpit/Shifter.h"
 
 namespace skulpit {
@@ -58,12 +56,8 @@ bool writeWav16(const std::string& path, const Wav& w) {
   return n == pcm.size() / w.channels;
 }
 
-std::filesystem::path defaultModel() {
-  // 実行ファイルと同じ場所の swift_f0.onnx
-  wchar_t buf[4096];
-  const DWORD n = GetModuleFileNameW(nullptr, buf, 4096);
-  return std::filesystem::path(std::wstring(buf, n)).parent_path() / "swift_f0.onnx";
-}
+// 実行ファイルと同じ場所の swift_f0.onnx
+std::filesystem::path defaultModel() { return moduleFolder() / "swift_f0.onnx"; }
 
 // Engine に通す。notes があれば、検出の遅れの分だけ遅らせて渡す。
 std::vector<std::vector<float>> render(const Wav& in, const Params& p, TargetSource src, float fixedNote,

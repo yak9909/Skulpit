@@ -13,6 +13,7 @@
 #include <thread>
 #include <vector>
 
+#include "skulpit/OnnxRuntime.h"
 #include "skulpit/PitchPath.h"
 
 namespace skulpit {
@@ -41,7 +42,9 @@ struct OnnxDetector::Impl {
   // ONNX Runtime
   std::optional<Ort::Env> env;
   std::optional<Ort::Session> session;
-  Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+  std::optional<Ort::MemoryInfo> mem;  // DLL を読んだ後に作る
+  std::filesystem::path modelPath;     // 読み込み済みのモデル
+  int loads = 0;
   std::vector<float> audio16, high16, ring16, pitchOut, confOut, logitsOut;
   float hb0 = 0, hb1 = 0, hb2 = 0, ha1 = 0, ha2 = 0;  // 高域だけを通すフィルタ
   PitchPath path;
@@ -205,8 +208,12 @@ OnnxDetector::OnnxDetector(OnnxDetector&&) noexcept = default;
 OnnxDetector& OnnxDetector::operator=(OnnxDetector&&) noexcept = default;
 
 bool OnnxDetector::load(const std::filesystem::path& model) {
+  if (impl_->session && impl_->modelPath == model) return true;
   impl_->stopWorker();
+  impl_->session.reset();
+  if (!initOnnxRuntime(moduleFolder() / "onnxruntime.dll")) return false;
   try {
+    if (!impl_->mem) impl_->mem.emplace(Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault));
     if (!impl_->env) impl_->env.emplace(ORT_LOGGING_LEVEL_WARNING, "skulpit");
     Ort::SessionOptions so;
     so.SetIntraOpNumThreads(1);
@@ -214,6 +221,8 @@ bool OnnxDetector::load(const std::filesystem::path& model) {
     so.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
     so.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
     impl_->session.emplace(*impl_->env, model.c_str(), so);
+    impl_->modelPath = model;
+    ++impl_->loads;
     return true;
   } catch (const Ort::Exception&) {
     impl_->session.reset();
@@ -221,6 +230,7 @@ bool OnnxDetector::load(const std::filesystem::path& model) {
   }
 }
 
+int OnnxDetector::loadCount() const { return impl_->loads; }
 bool OnnxDetector::loaded() const { return impl_->session.has_value(); }
 
 void OnnxDetector::prepare(double sr) {
@@ -251,15 +261,15 @@ void OnnxDetector::prepare(double sr) {
 
   if (m.session) try {
     const std::array<int64_t, 2> shape = {1, kWindow16};
-    m.inAudio.emplace(Ort::Value::CreateTensor<float>(m.mem, m.audio16.data(), m.audio16.size(), shape.data(), 2));
-    m.inFmin.emplace(Ort::Value::CreateTensor<float>(m.mem, &m.fmin, 1, nullptr, 0));
-    m.inFmax.emplace(Ort::Value::CreateTensor<float>(m.mem, &m.fmax, 1, nullptr, 0));
+    m.inAudio.emplace(Ort::Value::CreateTensor<float>(*m.mem, m.audio16.data(), m.audio16.size(), shape.data(), 2));
+    m.inFmin.emplace(Ort::Value::CreateTensor<float>(*m.mem, &m.fmin, 1, nullptr, 0));
+    m.inFmax.emplace(Ort::Value::CreateTensor<float>(*m.mem, &m.fmax, 1, nullptr, 0));
     // 出力の長さを一度だけ確かめ、その長さのバッファを用意する
     const char* inNames[] = {"audio", "fmin", "fmax"};
     const char* outNames[] = {"pitch", "confidence", "logits"};
-    Ort::Value ins[] = {Ort::Value::CreateTensor<float>(m.mem, m.audio16.data(), m.audio16.size(), shape.data(), 2),
-                        Ort::Value::CreateTensor<float>(m.mem, &m.fmin, 1, nullptr, 0),
-                        Ort::Value::CreateTensor<float>(m.mem, &m.fmax, 1, nullptr, 0)};
+    Ort::Value ins[] = {Ort::Value::CreateTensor<float>(*m.mem, m.audio16.data(), m.audio16.size(), shape.data(), 2),
+                        Ort::Value::CreateTensor<float>(*m.mem, &m.fmin, 1, nullptr, 0),
+                        Ort::Value::CreateTensor<float>(*m.mem, &m.fmax, 1, nullptr, 0)};
     auto outs = m.session->Run(Ort::RunOptions{nullptr}, inNames, ins, 3, outNames, 3);
     auto oshape = outs[0].GetTensorTypeAndShapeInfo().GetShape();
     m.outFrames = static_cast<int>(oshape.back());
@@ -270,10 +280,10 @@ void OnnxDetector::prepare(double sr) {
       isD = info.GetElementType() == ONNX_TENSOR_ELEMENT_DATA_TYPE_DOUBLE;
       if (isD) {
         d.assign(m.outFrames, 0.0);
-        dst.emplace(Ort::Value::CreateTensor<double>(m.mem, d.data(), d.size(), sh.data(), sh.size()));
+        dst.emplace(Ort::Value::CreateTensor<double>(*m.mem, d.data(), d.size(), sh.data(), sh.size()));
       } else {
         f.assign(m.outFrames, 0.f);
-        dst.emplace(Ort::Value::CreateTensor<float>(m.mem, f.data(), f.size(), sh.data(), sh.size()));
+        dst.emplace(Ort::Value::CreateTensor<float>(*m.mem, f.data(), f.size(), sh.data(), sh.size()));
       }
     };
     bind(outs[0], m.pitchD, m.pitchOut, m.pitchOutD, m.outPitch);
@@ -281,7 +291,7 @@ void OnnxDetector::prepare(double sr) {
     auto lshape = outs[2].GetTensorTypeAndShapeInfo().GetShape();
     if (m.outFrames < kLeftFrames + kBatch || lshape.back() != PitchPath::kBins) { m.session.reset(); reset(); return; }
     m.logitsOut.assign(static_cast<size_t>(m.outFrames) * PitchPath::kBins, 0.f);
-    m.outLogits.emplace(Ort::Value::CreateTensor<float>(m.mem, m.logitsOut.data(), m.logitsOut.size(), lshape.data(), lshape.size()));
+    m.outLogits.emplace(Ort::Value::CreateTensor<float>(*m.mem, m.logitsOut.data(), m.logitsOut.size(), lshape.data(), lshape.size()));
     m.runModel(0);  // 内部の作業領域を先に確保させる
   } catch (const Ort::Exception&) {
     m.session.reset();

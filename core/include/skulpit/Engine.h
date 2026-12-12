@@ -29,6 +29,7 @@ public:
   int latencySamples() const { return latency_; }
   int pitchLatencySamples() const { return pitchLatency_; }
   bool usingModel() const { return useOnnx_; }
+  int modelLoads() const { return onnx_.loadCount(); }  // 試験用
   // 検出が間に合わないときに待つか。書き出しでは待ち（いつも同じ結果になる）、再生中は待たずに直前の高さを保つ
   void setWaitForDetector(bool wait) { onnx_.setWait(wait); }
   void simulateModelFailure() { onnx_.simulateFailure(); }  // 試験用

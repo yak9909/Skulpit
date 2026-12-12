@@ -1,10 +1,15 @@
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <cmath>
 #include <vector>
 
 #include "TestSignals.h"
+#include "skulpit/Engine.h"
 #include "skulpit/OnnxDetector.h"
+#include "skulpit/OnnxRuntime.h"
 #include "skulpit/YinDetector.h"
 
 using namespace skulpit;
@@ -37,6 +42,31 @@ int grossErrors(const std::vector<float>& f0, double truth, int from, int to) {
   return bad;
 }
 } // namespace
+
+TEST_CASE("onnx_uses_own_runtime") {
+  // Windows の持つ同じ名前の DLL が先に読み込まれていても、隣に置いた自分の版を使う
+  const HMODULE other = LoadLibraryW(L"C:\\Windows\\System32\\onnxruntime.dll");
+  OnnxDetector d;
+  REQUIRE(d.load(SKULPIT_MODEL_PATH));
+  INFO("other " << (other != nullptr) << " using " << onnxRuntimePath().string());
+  CHECK(std::filesystem::equivalent(onnxRuntimePath(), moduleFolder() / "onnxruntime.dll"));
+}
+
+TEST_CASE("onnx_missing_runtime_falls_back") {
+  CHECK(!initOnnxRuntime(moduleFolder() / "no_such_folder" / "onnxruntime.dll"));
+  CHECK(!initOnnxRuntime(SKULPIT_MODEL_PATH));  // DLL でないファイル
+  CHECK(onnxRuntimePath().empty());
+  OnnxDetector d;  // DLL を読む前に作っても落ちない
+  CHECK(!d.loaded());
+}
+
+TEST_CASE("engine_prepare_reuses_model") {
+  Engine e;
+  e.prepare(48000, 512, 1, SKULPIT_MODEL_PATH);
+  e.prepare(44100, 512, 2, SKULPIT_MODEL_PATH);
+  CHECK(e.usingModel());
+  CHECK(e.modelLoads() == 1);
+}
 
 TEST_CASE("onnx_vowel") {
   for (double f : {100.0, 200.0, 400.0}) {

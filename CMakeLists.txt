@@ -37,11 +37,7 @@ FetchContent_GetProperties(onnxruntime)
 if(NOT onnxruntime_POPULATED)
   FetchContent_Populate(onnxruntime)
 endif()
-add_library(onnxruntime::onnxruntime SHARED IMPORTED GLOBAL)
-set_target_properties(onnxruntime::onnxruntime PROPERTIES
-  IMPORTED_LOCATION ${onnxruntime_SOURCE_DIR}/lib/onnxruntime.dll
-  IMPORTED_IMPLIB ${onnxruntime_SOURCE_DIR}/lib/onnxruntime.lib
-  INTERFACE_INCLUDE_DIRECTORIES ${onnxruntime_SOURCE_DIR}/include)
+set(SKULPIT_ORT_INCLUDE ${onnxruntime_SOURCE_DIR}/include)
 set(SKULPIT_ORT_DLL ${onnxruntime_SOURCE_DIR}/lib/onnxruntime.dll)
 set(SKULPIT_MODEL ${CMAKE_CURRENT_SOURCE_DIR}/models/swift_f0.onnx)
 

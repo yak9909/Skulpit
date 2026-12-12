@@ -20,6 +20,7 @@ public:
 
   bool load(const std::filesystem::path& model);  // 失敗なら false
   bool loaded() const;
+  int loadCount() const;                          // モデルを読み込んだ回数（試験用）
   void prepare(double sr);                        // load の後に呼ぶ。ここで全部を確保する
   void reset();
   // 推論が間に合わないとき：true なら待つ（いつも同じ結果になる。書き出し用）、false なら直前の値を返す（再生用）
