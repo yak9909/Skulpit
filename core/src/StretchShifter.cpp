@@ -70,7 +70,7 @@ void StretchShifter::prepare(double sr, int numChannels) {
   Impl& m = *impl_;
   m.sr = sr;
   m.channels = std::clamp(numChannels, 1, 2);
-  m.stretch.presetDefault(m.channels, static_cast<float>(sr));
+  m.stretch.presetDefault(m.channels, static_cast<float>(sr), true);  // 重い計算を 1 回の呼び出しに集めず、分けて行う
   m.stretch.setTransposeFactor(1.f);  // 高さは読む速さで動かし済み
   const double need = (m.stretch.inputLatency() + 1) * kMaxRatio + kZeros * kMaxRatio + 2;
   m.look = static_cast<int>(std::ceil(need / kHop));

@@ -11,6 +11,17 @@ namespace skulpit {
 namespace {
 struct Raw { uint64_t tick; int order; int kind; int note; uint32_t tempo; };  // kind: 0=off 1=on 2=tempo
 
+// 可変長の数。end を越えては読まない
+uint32_t varLen(const std::vector<uint8_t>& d, size_t& p, size_t end) {
+  uint32_t v = 0;
+  while (p < end) {
+    const uint8_t b = d[p++];
+    v = (v << 7) | (b & 0x7F);
+    if (!(b & 0x80)) break;
+  }
+  return v;
+}
+
 uint32_t be(const std::vector<uint8_t>& d, size_t p, int n) {
   uint32_t v = 0;
   for (int i = 0; i < n; ++i) v = (v << 8) | d[p + i];
@@ -25,9 +36,9 @@ std::vector<MidiNoteEvent> readMidiFile(const std::filesystem::path& path) {
   const uint32_t hdrLen = be(d, 4, 4);
   const int ntrk = static_cast<int>(be(d, 10, 2));
   const uint32_t division = be(d, 12, 2);
-  if (division & 0x8000) return {};  // SMPTE の時間単位には対応しない
+  if (division == 0 || (division & 0x8000)) return {};  // SMPTE の時間単位には対応しない
   std::vector<Raw> raw;
-  size_t p = 8 + hdrLen;
+  size_t p = size_t{8} + hdrLen;
   int order = 0;
   for (int t = 0; t < ntrk && p + 8 <= d.size(); ++t) {
     if (be(d, p, 4) != 0x4D54726B) break;  // "MTrk"
@@ -36,25 +47,25 @@ std::vector<MidiNoteEvent> readMidiFile(const std::filesystem::path& path) {
     uint64_t tick = 0;
     uint8_t status = 0;
     while (p < end) {
-      uint32_t delta = 0;
-      do { delta = (delta << 7) | (d[p] & 0x7F); } while (d[p++] & 0x80 && p < end);
-      tick += delta;
+      tick += varLen(d, p, end);
       if (p >= end) break;
       uint8_t b = d[p];
       if (b & 0x80) { status = b; ++p; }
       if (status == 0xFF) {
+        if (p >= end) break;
         const uint8_t type = d[p++];
-        uint32_t len = 0;
-        do { len = (len << 7) | (d[p] & 0x7F); } while (d[p++] & 0x80 && p < end);
+        const uint32_t len = varLen(d, p, end);
+        if (len > end - p) break;
         if (type == 0x51 && len == 3) raw.push_back({tick, order++, 2, 0, be(d, p, 3)});
         p += len;
         status = 0;
       } else if (status == 0xF0 || status == 0xF7) {
-        uint32_t len = 0;
-        do { len = (len << 7) | (d[p] & 0x7F); } while (d[p++] & 0x80 && p < end);
+        const uint32_t len = varLen(d, p, end);
+        if (len > end - p) break;
         p += len;
         status = 0;
       } else {
+        if (!(status & 0x80)) break;  // 種類の分からないデータ
         const int hi = status & 0xF0;
         const int nData = (hi == 0xC0 || hi == 0xD0) ? 1 : 2;
         if (p + nData > end) break;

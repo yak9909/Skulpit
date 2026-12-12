@@ -28,6 +28,9 @@ public:
   int latencySamples() const { return latency_; }
   int pitchLatencySamples() const { return pitchLatency_; }
   bool usingModel() const { return useOnnx_; }
+  // 検出が間に合わないときに待つか。書き出しでは待ち（いつも同じ結果になる）、再生中は待たずに直前の高さを保つ
+  void setWaitForDetector(bool wait) { onnx_.setWait(wait); }
+  void simulateModelFailure() { onnx_.simulateFailure(); }  // 試験用
   PitchFrame lastDetected() const { return lastFrame_; }
   float lastTargetHz() const { return lastTarget_; }
   bool lastLowOnly() const { return lastLowOnly_; }  // 低域だけを動かすフレームか
@@ -47,7 +50,7 @@ private:
     }
   };
   struct HopInfo { float srcHz = 0.f, targetHz = 0.f, ratio = 1.f; bool voiced = false, lowOnly = false; };  // lowOnly：低域だけ動かす
-  static constexpr int kRing = 512;  // hops_ の長さ（シフトの出力の遅れ / kHop より長いこと）
+  static constexpr int kRing = 1024;  // hops_ の長さ（シフトの出力の遅れ / kHop より長いこと）
 
   // 2 次の IIR フィルタ
   struct Biquad {
@@ -87,6 +90,7 @@ private:
   int warmHops_ = 0;       // 準備中の方式に音を入れた回数。0 は準備中のものが無い
   float modeFade_ = 0.f;   // 準備中の方式へ移った割合
   // 遅れ（サンプル）
+  int yinDelay_ = 0;  // YIN に渡す音を遅らせる量（AI の検出と遅れをそろえるため）
   int detLatency_ = 0, pitchLatency_ = 0, shiftLatency_ = 0, latency_ = 0;  // shiftLatency_ はどの方式でも同じ
   long hopCount_ = 0;
   // バッファ
@@ -107,6 +111,7 @@ private:
   std::vector<float> gateRing_, lowGateRing_;
   size_t mixPos_ = 0;
   float lowGate_ = 0.f;
+  Delay yinDelay_d_;
   std::vector<Delay> audioDelay_d_, dryDelay_d_;
   std::vector<HopInfo> hops_;
   HopInfo empty_{};
@@ -115,6 +120,7 @@ private:
   float powCoef_ = 0.f, dryPow_ = 0.f, shiftPow_ = 0.f, peakRelease_ = 0.f, dryPeak_ = 0.f, shiftPeak_ = 0.f;
   PitchFrame lastFrame_{};
   float lastTarget_ = 0.f;
+  float ceil_ = 0.f, limit_ = 1.f, ceilRelease_ = 0.f, limitRelease_ = 0.f;  // 出力の上限と、いまの下げ幅
 };
 
 } // namespace skulpit

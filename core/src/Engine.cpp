@@ -10,6 +10,7 @@ namespace {
 float dbToGain(float db) { return std::pow(10.f, db / 20.f); }
 constexpr float kMaxRise = 2.f;  // 動かした音の電力の上限（元の音の 2 倍 = +3 dB）
 constexpr float kMaxPeakRise = 2.f;  // 動かした音の山の高さの上限（元の音の 2 倍 = +6 dB）
+constexpr float kCeiling = 0.891f;    // 出力の上限（-1 dBFS）
 constexpr int kVoteHops = 6;           // 多数決の範囲（前後それぞれ約 16 ms）
 constexpr int kEdgeHops = 24;          // 声の端を探す長さ（約 64 ms）
 constexpr float kEdgeMismatch = 0.4f;  // 低域の周期の食い違いがこれ未満なら、声が続いている
@@ -41,17 +42,21 @@ void Engine::prepare(double sr, int maxBlock, int numChannels, const std::filesy
   useOnnx_ = !modelPath.empty() && onnx_.load(modelPath);
   yin_.prepare(sr);
   refiner_.prepare(sr);
-  int trackerLatency = 0;
+  // YIN は、モデルが無いときと、推論が途中で失敗したときに使う
+  const double d = (yin_.frameLength() / 2.0 - kHop / 2.0) / kHop;
+  const int lookahead = static_cast<int>(std::ceil(0.06 * sr / kHop));
+  tracker_.prepare(lookahead, 5);
+  detLatency_ = (std::max(0, static_cast<int>(std::lround(d))) + lookahead) * kHop;
+  yinDelay_ = 0;
   if (useOnnx_) {
     onnx_.prepare(sr);
-    detLatency_ = onnx_.latencySamples();
-  } else {
-    const double d = (yin_.frameLength() / 2.0 - kHop / 2.0) / kHop;
-    const int lookahead = static_cast<int>(std::ceil(0.06 * sr / kHop));
-    tracker_.prepare(lookahead, 5);
-    trackerLatency = lookahead * kHop;
-    detLatency_ = std::max(0, static_cast<int>(std::lround(d))) * kHop + trackerLatency;
+    useOnnx_ = onnx_.loaded();
   }
+  if (useOnnx_) {
+    yinDelay_ = std::max(0, onnx_.latencySamples() - detLatency_);
+    detLatency_ = onnx_.latencySamples();
+  }
+  yinDelay_d_.init(yinDelay_);
   smoother_.prepare(kSmootherLookahead);
   pitchLatency_ = detLatency_ + smoother_.latencyFrames() * kHop;
   target_.prepare(sr, kHop);
@@ -109,12 +114,17 @@ void Engine::prepare(double sr, int maxBlock, int numChannels, const std::filesy
   gateStep_ = static_cast<float>(1.0 / (0.010 * sr));  // 10 ms で切り替える
   powCoef_ = static_cast<float>(1.0 - std::exp(-1.0 / (0.010 * sr)));  // 大きさを測る時定数 10 ms
   peakRelease_ = static_cast<float>(std::exp(-1.0 / (0.030 * sr)));
+  ceilRelease_ = static_cast<float>(std::exp(-1.0 / (0.200 * sr)));
+  limitRelease_ = static_cast<float>(1.0 - std::exp(-1.0 / (0.050 * sr)));
   (void)maxBlock;
   reset();
 }
 
 void Engine::reset() {
   if (useOnnx_) onnx_.reset();
+  yinDelay_d_.clear();
+  ceil_ = 0.f;
+  limit_ = 1.f;
   tracker_.reset();
   smoother_.reset();
   target_.reset();
@@ -300,8 +310,14 @@ void Engine::processHop() {
   PitchCandidate cand[5];
   int n = 0;
   float aper = 1.f;
+  // YIN 用の履歴は、いつでも切り替えられるよう続けておく
+  std::copy(yinHist_.begin() + kHop, yinHist_.end(), yinHist_.begin());
+  for (int i = 0; i < kHop; ++i) yinHist_[yinHist_.size() - kHop + i] = yinDelay_d_.push(mono_[i], yinDelay_);
   if (useOnnx_) {
     onnx_.push(mono_.data(), cand, 1, n, aper);
+    if (onnx_.failed()) useOnnx_ = false;
+  }
+  if (useOnnx_) {
     raw.confidence = 1.f - aper;
     raw.voicedProb = raw.confidence;
     raw.f0Hz = n > 0 ? cand[0].f0Hz : 0.f;
@@ -316,8 +332,7 @@ void Engine::processHop() {
       }
     }
   } else {
-    std::copy(yinHist_.begin() + kHop, yinHist_.end(), yinHist_.begin());
-    std::copy(mono_.begin(), mono_.end(), yinHist_.end() - kHop);
+    n = 0;
     yin_.analyze(yinHist_.data(), cand, 5, n, aper);
     raw = tracker_.push(cand, n, aper);
     raw.confidence = raw.f0Hz > 0.f ? std::max(raw.voicedProb, raw.confidence) : 0.f;
@@ -388,17 +403,26 @@ void Engine::processHop() {
     gateRing_[w] = gate_;
     lowGateRing_[w] = lowGate_;
     const float g = gateRing_[r], extra = lowGateRing_[r] - g;
+    float y[2] = {0.f, 0.f}, peak = 0.f;
     for (int c = 0; c < numCh_; ++c) {
       mixDry_[c][w] = dry[c];
       mixDiff_[c][w] = gv * cap * shifted_[c][i] - dry[c];
-      float y = mixDry_[c][r] + g * mixDiff_[c][r];
+      y[c] = mixDry_[c][r] + g * mixDiff_[c][r];
+      ceil_ = std::max(ceil_, std::abs(mixDry_[c][r]));
       if (std::abs(extra) > 1e-4f) {
         float low = 0.f;
         for (size_t k = 0; k < fir_.size(); ++k) low += fir_[k] * mixDiff_[c][(mixPos_ - k) & mask];
-        y += extra * low;
+        y[c] += extra * low;
       }
-      outFifo_[c][i] = y;
+      peak = std::max(peak, std::abs(y[c]));
     }
+    // 上限は -1 dBFS か、元の音の山の高さの大きいほう。元の音そのものは決して変えない
+    const float top = std::max(kCeiling, ceil_);
+    limit_ += limitRelease_ * (1.f - limit_);
+    if (limit_ * peak > top) limit_ = top / peak;
+    const float lim = p.limiter && g + std::abs(extra) > 1e-4f ? limit_ : 1.f;
+    for (int c = 0; c < numCh_; ++c) outFifo_[c][i] = lim * y[c];
+    ceil_ *= ceilRelease_;
     ++mixPos_;
   }
 }

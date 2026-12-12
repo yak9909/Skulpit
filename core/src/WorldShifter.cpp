@@ -30,7 +30,7 @@ int lookahead(double sr) {
 } // namespace
 
 int WorldShifter::minLatency(double sr) {
-  return fftSize(sr, 3.0, kEnvFloorHz) / 2 + lookahead(sr) + (frameStep(sr) + 3) * kHop;
+  return fftSize(sr, 3.0, kEnvFloorHz) / 2 + lookahead(sr) + (frameStep(sr) + 5) * kHop;
 }
 
 void WorldShifter::prepare(double sr, int numChannels, int latency) {
@@ -88,6 +88,7 @@ void WorldShifter::reset() {
   for (auto& f : frames_) f.valid = false;
   rng_[0] = 123456789; rng_[1] = 362436069; rng_[2] = 521288629; rng_[3] = 88675123;
   hopCount_ = nextFrame_ = 0;
+  stage_ = 0;
   next_ = 0.0;
 }
 
@@ -220,8 +221,8 @@ void WorldShifter::centroid(double centre, double f0, bool add) {
   }
 }
 
-// D4C：群遅延の揺れから、帯域ごとのざらつき（周期的でない成分の割合）を測る
-void WorldShifter::aperiodicity(double centre, double f0, float stretch, Frame& out) {
+// D4C の前半：周期の揺れを表す群遅延を求める
+void WorldShifter::groupDelay(double centre, double f0) {
   const int h = nd_ / 2;
   centroid(centre - 0.25 * sr_ / f0, f0, false);
   centroid(centre + 0.25 * sr_ / f0, f0, true);
@@ -236,7 +237,10 @@ void WorldShifter::aperiodicity(double centre, double f0, float stretch, Frame& 
   smooth(delay_, f0 / 2.0, nd_, delay_);
   smooth(delay_, f0, nd_, tmp_);
   for (int i = 0; i <= h; ++i) delay_[i] -= tmp_[i];
+}
 
+// D4C の後半：群遅延の揺れから、帯域ごとのざらつき（周期的でない成分の割合）を測る
+void WorldShifter::aperiodicity(double f0, float stretch, Frame& out) {
   const int w = static_cast<int>(nuttall_.size()), boundary = static_cast<int>(std::lround(n_ * 8.0 / w));
   const int bands = static_cast<int>(coarse_.size()) - 2;
   coarse_.front() = -60.0;
@@ -345,22 +349,33 @@ void WorldShifter::process(const float* const* in, float* const* out, const Shif
   ++hopCount_;
   const int64_t now = hopCount_ * kHop;
 
-  // 測る
-  for (;; ++nextFrame_) {
+  // 測る。重い計算が 1 回の呼び出しに集まらないよう、3 段に分けて 1 hop ずつずらす
+  for (;;) {
     const double t = static_cast<double>(nextFrame_ * step_ * kHop) + 0.5 * kHop;
-    if (t + need_ > static_cast<double>(now)) break;
+    const int later = step_ > 1 ? stage_ * kHop : 0;
+    if (t + need_ + later > static_cast<double>(now)) break;
     Frame& f = frame(nextFrame_);
     const Hop* v = voicedNear(nextFrame_ * step_);
-    f.valid = v != nullptr;
-    if (!v) continue;
-    for (int c = 0; c < channels_; ++c) envelope(in_[c], t, v->f0, v->stretch, f.env[c]);
     // ざらつきはゆっくりしか変わらないので、1 回おきに測る
     const Frame* last = nextFrame_ % 2 ? &frame(nextFrame_ - 1) : nullptr;
-    if (last && last->valid) {
-      std::copy(last->periodic.begin(), last->periodic.end(), f.periodic.begin());
-      std::copy(last->noise.begin(), last->noise.end(), f.noise.begin());
-    } else {
-      aperiodicity(t, v->f0, v->stretch, f);
+    const bool reuse = last && last->valid;
+    if (stage_ == 0) {
+      f.valid = false;
+      if (v) for (int c = 0; c < channels_; ++c) envelope(in_[c], t, v->f0, v->stretch, f.env[c]);
+    } else if (stage_ == 1) {
+      if (v && !reuse) groupDelay(t, v->f0);
+    } else if (v) {
+      if (reuse) {
+        std::copy(last->periodic.begin(), last->periodic.end(), f.periodic.begin());
+        std::copy(last->noise.begin(), last->noise.end(), f.noise.begin());
+      } else {
+        aperiodicity(v->f0, v->stretch, f);
+      }
+      f.valid = true;
+    }
+    if (++stage_ == 3) {
+      stage_ = 0;
+      ++nextFrame_;
     }
   }
 

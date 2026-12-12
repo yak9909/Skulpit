@@ -37,6 +37,7 @@ struct Params {
   float formantFollow = 0.0f;      // 0..1 声の質感を高さと一緒に動かす割合（formantMode が None なら 1 とみなす）
   float noiseSync = 0.7f;          // 0..1 声以外を周期になじませる量
   float voiceGainDb = 0.0f, residualGainDb = 0.0f;
+  bool limiter = true;             // 動かした音が 0 dBFS を超えないようにする（元の音は変えない）
   NoMidiMode noMidiMode = NoMidiMode::Scale;
   int   scaleRoot = 0;             // 0 = C
   uint16_t scaleMask = 0x0FFF;     // 12 ビット。0x0FFF = クロマチック、0x0AB5 = メジャー

@@ -49,7 +49,8 @@ private:
   void smooth(const std::vector<float>& in, double width, int n, std::vector<float>& out);
   void envelope(const std::vector<float>& x, double centre, double f0, float stretch, std::vector<float>& out);
   void centroid(double centre, double f0, bool add);
-  void aperiodicity(double centre, double f0, float stretch, Frame& out);
+  void groupDelay(double centre, double f0);                  // D4C の前半 → delay_
+  void aperiodicity(double f0, float stretch, Frame& out);    // D4C の後半
   void foldedCepstrum(const std::vector<float>& logAmp, std::vector<float>& out);
   // 2 つのケプストラムを混ぜて、最小位相のスペクトルの実部 re と虚部 im にする。turn は位相の傾き（時刻のずらし）
   void minimumPhase(const std::vector<float>& a, const std::vector<float>& b, float mix, float turn, float gain,
@@ -73,6 +74,7 @@ private:
   std::vector<Cplx> spec_, spec2_, noiseSpec_;
   uint32_t rng_[4]{};
   int64_t hopCount_ = 0, nextFrame_ = 0;
+  int stage_ = 0;  // nextFrame_ の測定の段階（0 = 輪郭、1 = 群遅延、2 = ざらつき）
   double next_ = 0.0;
 };
 
