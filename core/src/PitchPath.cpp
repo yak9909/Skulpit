@@ -11,6 +11,7 @@ constexpr float kMinHz = 46.875f, kMaxHz = 2093.75f;
 constexpr float kMove = 0.12f, kMoveMax = 60.f;  // 1 フレームの動き（段）の 2 乗にかける罰と、その頭打ち
 constexpr float kSwitch = 5.f;                   // 声の有無が切り替わる罰
 constexpr float kUnvoiced = -1.f, kConf = 8.f;   // 「声でない」の得点。確信度が高いほど下がる
+constexpr float kStrength = 8.f;                 // 「声として扱う強さ」を 0 から 1 にしたときの、得点の動き
 constexpr float kPeakFall = 8.f * 0.016f;        // 声の大きさの目安が下がる速さ（8 dB/秒）
 constexpr float kSilenceDb = -55.f;
 // 声の入っていない音でもモデルが出す、高さの偏り（tools/measure_idle_bias.py の出力）。分布から差し引く
@@ -67,6 +68,7 @@ float PitchPath::push(const float* logits, float confidence, float levelDb, floa
   const float below = peakDb_ - levelDb;
   float uv = kUnvoiced - kConf * std::clamp(confidence, 0.f, 0.6f) + 3.f * std::clamp((below - 15.f) / 7.f, 0.f, 2.f) +
              3.f * std::clamp((highShare - 0.35f) / 0.2f, 0.f, 1.f) * std::clamp(1.f - confidence / 0.4f, 0.f, 1.f);
+  uv -= kStrength * (strength_ - 0.5f);
   if (levelDb < kSilenceDb) uv = 20.f;
   f.nearVoice = below < 20.f && highShare < 0.35f && levelDb >= kSilenceDb;
 

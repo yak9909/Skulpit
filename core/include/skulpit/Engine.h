@@ -121,9 +121,11 @@ private:
   int firHalf_ = 0;                 // 低域だけを取り出す直線位相フィルタの片側の長さ
   std::vector<float> fir_;
   std::vector<std::vector<float>> mixDry_, mixDiff_;
-  std::vector<float> gateRing_, lowGateRing_;
+  std::vector<float> gateRing_, lowGateRing_, restRing_;
   size_t mixPos_ = 0;
   float lowGate_ = 0.f;
+  float restGain_ = 1.f;    // 動かさない音の倍率
+  float voiceGain_ = -1.f;  // 直前の hop の、声の倍率。負ならまだ無い
   Delay yinDelay_d_;
   std::vector<Delay> audioDelay_d_, dryDelay_d_;
   std::vector<HopInfo> hops_;

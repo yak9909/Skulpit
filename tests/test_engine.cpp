@@ -309,6 +309,75 @@ TEST_CASE("engine_note_timing_block_invariant") {
   CHECK(a == renderNotes(4096));
 }
 
+namespace {
+double rms(const std::vector<float>& y, size_t a, size_t b) {
+  double e = 0;
+  for (size_t i = a; i < b; ++i) e += static_cast<double>(y[i]) * y[i];
+  return std::sqrt(e / static_cast<double>(b - a));
+}
+std::vector<float> renderWith(std::vector<float> x, const Params& p, TargetSource src) {
+  Engine e = makeEngine(48000, p, src);
+  e.target().setFixedNote(57);
+  x.resize(x.size() + static_cast<size_t>(e.latencySamples()), 0.f);
+  const auto y = runEngine(e, x, 512);
+  return {y.begin() + e.latencySamples(), y.end()};
+}
+} // namespace
+
+TEST_CASE("engine_residual_gain") {
+  // 「声以外の音量」は雑音だけに効き、動かした声の大きさは変えない
+  auto x = testsig::vowel(48000, 150, 1.0);
+  const auto v = x, nz = testsig::whiteNoise(48000, 0.05f, 5);
+  x.insert(x.end(), nz.begin(), nz.end());
+  x.insert(x.end(), v.begin(), v.end());
+  Params p;
+  p.retuneMs = 0;
+  const auto a = renderWith(x, p, TargetSource::Fixed);
+  for (float db : {-12.f, 6.f}) {
+    p.residualGainDb = db;
+    const auto b = renderWith(x, p, TargetSource::Fixed);
+    const double noise = 20 * std::log10(rms(b, 60000, 84000) / rms(a, 60000, 84000));
+    const double voice = 20 * std::log10(rms(b, 108000, 132000) / rms(a, 108000, 132000));
+    INFO("gain " << db << " noise " << noise << " voice " << voice);
+    CHECK(std::abs(noise - db) < 0.5);
+    CHECK(std::abs(voice) < 0.1);
+  }
+}
+
+TEST_CASE("engine_bypassed_voice_ignores_residual_gain") {
+  // ノートが無くてそのまま通している声は「声以外」ではない
+  Params p;
+  p.noMidiMode = NoMidiMode::Bypass;
+  p.residualGainDb = -24.f;
+  const auto x = testsig::vowel(48000, 150, 2.0);
+  const auto y = renderWith(x, p, TargetSource::Midi);
+  CHECK(std::equal(x.begin() + 24000, x.begin() + 72000, y.begin() + 24000));
+}
+
+TEST_CASE("engine_gain_change_no_click") {
+  Params p;
+  p.retuneMs = 0;
+  Engine e = makeEngine(48000, p, TargetSource::Fixed);
+  e.target().setFixedNote(57);
+  auto x = testsig::vowel(48000, 150, 3.0);
+  const int half = 48000 * 2;
+  float* a[1] = {x.data()};
+  e.process(a, 1, half);
+  p.voiceGainDb = -24.f;
+  e.setParams(p);
+  float* b[1] = {x.data() + half};
+  e.process(b, 1, static_cast<int>(x.size()) - half);
+  auto step = [&](int from, int to) {
+    float m = 0.f;
+    for (int i = from; i < to; ++i) m = std::max(m, std::abs(x[i] - x[i - 1]));
+    return m;
+  };
+  const float before = step(half - 24000, half - 500), after = step(half - 500, static_cast<int>(x.size()));
+  INFO("before " << before << " after " << after);
+  CHECK(after <= before);
+  CHECK(rms(x, half + 4800, half + 24000) < 0.1 * rms(x, half - 24000, half - 4800));
+}
+
 TEST_CASE("engine_event_overflow_safe") {
   // 一度に大量の MIDI が来ても落ちず、最後の AllOff は必ず効く
   Params p;

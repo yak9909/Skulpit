@@ -13,10 +13,10 @@ constexpr float kMaxPeakRise = 2.f;  // 動かした音の山の高さの上限�
 constexpr float kCeiling = 0.891f;    // 出力の上限（-1 dBFS）
 constexpr int kVoteHops = 6;           // 多数決の範囲（前後それぞれ約 16 ms）
 constexpr int kEdgeHops = 24;          // 声の端を探す長さ（約 64 ms）
-constexpr float kEdgeMismatch = 0.4f;  // 低域の周期の食い違いがこれ未満なら、声が続いている
+constexpr float kEdgeMismatch = 0.8f, kEdgeMismatchMax = 0.6f;  // 「声として扱う強さ」との積（と、その上限）。低域の周期の食い違いがこれ未満なら、声が続いている
 constexpr float kEdgeFloor = 0.0063f;  // 声の低域の大きさの目安より 22 dB 以上小さければ、声とみなさない
 constexpr float kHissShare = 0.5f;     // 3 kHz より上の割合がこれを超えたら、高域はサ行などとみなして動かさない
-constexpr float kHissMismatch = 0.65f; // 高域の大きさの動きに、声の周期がこれ以上合わなければサ行などの雑音
+constexpr float kHissMismatch = 0.65f, kHissStrength = 0.5f;  // 強さ 0.5 のときの値と、強さによる動き。 高域の大きさの動きに、声の周期がこれ以上合わなければサ行などの雑音
 constexpr double kSplitHz = 3000.0;    // 低域だけ動かすときの境目
 constexpr int kWarmLatencies = 2;       // 方式を替えるとき、新しいほうを裏で動かす長さ（シフトの遅れの何倍か）
 constexpr int kSmootherLookahead = 28;  // 約 75 ms（48 kHz）
@@ -103,6 +103,7 @@ void Engine::prepare(double sr, int maxBlock, int numChannels, const std::filesy
   mixDiff_.assign(numCh_, std::vector<float>(mix, 0.f));
   gateRing_.assign(mix, 0.f);
   lowGateRing_.assign(mix, 0.f);
+  restRing_.assign(mix, 1.f);
   refineFrame_.assign(refiner_.frameLength(), 0.f);
   audioDelay_d_.resize(numCh_);
   dryDelay_d_.resize(numCh_);
@@ -152,6 +153,9 @@ void Engine::reset() {
   for (auto& m : mixDiff_) std::fill(m.begin(), m.end(), 0.f);
   std::fill(gateRing_.begin(), gateRing_.end(), 0.f);
   std::fill(lowGateRing_.begin(), lowGateRing_.end(), 0.f);
+  std::fill(restRing_.begin(), restRing_.end(), 1.f);
+  restGain_ = 1.f;
+  voiceGain_ = -1.f;
   mixPos_ = 0;
   lowPeak_ = edgeHz_ = lowGate_ = 0.f;
   edgeRun_ = 0;
@@ -224,7 +228,7 @@ PitchFrame Engine::extendEdge(PitchFrame pf, int64_t j, bool& lowOnly) {
       // 高域が主でも、声の倍音なら声の周期で大きさが揺れる。揺れなければサ行などの雑音
       float miss = 1.f;
       periodic(envRing_, pf.f0Hz, miss);
-      lowOnly = smoother_.lastBridged() || miss > kHissMismatch;
+      lowOnly = smoother_.lastBridged() || miss > kHissMismatch + kHissStrength * (params_.voiceStrength - 0.5f);
     }
     edgeHz_ = pf.f0Hz;
     edgeRun_ = 0;
@@ -233,7 +237,7 @@ PitchFrame Engine::extendEdge(PitchFrame pf, int64_t j, bool& lowOnly) {
   const bool loud = w.low > kEdgeFloor * lowPeak_ && w.low > 1e-6f;
   const float ahead = smoother_.upcomingF0(kEdgeHops);
   if (loud && start >= 0 && (ahead > 0.f || (edgeHz_ > 0.f && edgeRun_ < kEdgeHops))) {
-    float best = kEdgeMismatch, hz = 0.f;
+    float best = std::min(kEdgeMismatch * params_.voiceStrength, kEdgeMismatchMax), hz = 0.f;
     auto tryHz = [&](float coarse) {
       float miss = 1.f;
       const float f = periodic(lowRing_, coarse, miss);
@@ -333,6 +337,7 @@ void Engine::processHop() {
   // YIN 用の履歴は、いつでも切り替えられるよう続けておく
   std::copy(yinHist_.begin() + kHop, yinHist_.end(), yinHist_.begin());
   for (int i = 0; i < kHop; ++i) yinHist_[yinHist_.size() - kHop + i] = yinDelay_d_.push(mono_[i], yinDelay_);
+  if (useOnnx_) onnx_.setVoicing(p.voiceStrength);
   if (useOnnx_ && detectorStale_) detectorStale_ = !onnx_.tryReset();
   if (useOnnx_ && !detectorStale_) {
     onnx_.push(mono_.data(), cand, 1, n, aper);
@@ -398,24 +403,30 @@ void Engine::processHop() {
   const int64_t jo = j - shiftLatency_ / kHop;
   const int turn = shiftLatency_ % kHop;
   // gate_ は全帯域、lowGate_ は低域の切り替え。サ行に声が重なる所では低域だけを動かす
-  float gateTarget = 0.f, lowTarget = 0.f;
+  float gateTarget = 0.f, lowTarget = 0.f, restTarget = 1.f;
+  const float rest = dbToGain(p.residualGainDb);
   auto aim = [&](int64_t frame) {
     // 低域だけにするかは、前後の有声フレームの多数決で決める（細かい切り替わりを防ぐ）
     int lowVotes = 0, votes = 0;
     for (int64_t k = frame - kVoteHops; k <= frame + kVoteHops; ++k) {
       const HopInfo& h = hopAt(k);
-      votes += h.voiced;
-      lowVotes += h.voiced && h.lowOnly;
+      votes += h.srcHz > 0.f;
+      lowVotes += h.srcHz > 0.f && h.lowOnly;
     }
-    const bool voiced = hopAt(frame).voiced;
-    gateTarget = voiced && 2 * lowVotes <= votes ? 1.f : 0.f;
-    lowTarget = voiced ? 1.f : 0.f;
+    const bool full = 2 * lowVotes <= votes;
+    const HopInfo& h = hopAt(frame);
+    gateTarget = h.voiced && full ? 1.f : 0.f;
+    lowTarget = h.voiced ? 1.f : 0.f;
+    restTarget = h.srcHz > 0.f && full ? 1.f : rest;  // 目標が無くてそのまま通す声は、声以外に数えない
   };
   aim(jo - 1);
   const size_t mask = gateRing_.size() - 1;
-  const float gv = dbToGain(p.voiceGainDb);
+  const float gvTo = dbToGain(p.voiceGainDb), gvFrom = voiceGain_ < 0.f ? gvTo : voiceGain_;
+  voiceGain_ = gvTo;
   for (int i = 0; i < kHop; ++i) {
     if (i == turn) aim(jo);
+    const float gv = gvFrom + (gvTo - gvFrom) * static_cast<float>(i + 1) / kHop;
+    restGain_ += std::clamp(restTarget - restGain_, -gateStep_, gateStep_);
     gate_ += std::clamp(gateTarget - gate_, -gateStep_, gateStep_);
     lowGate_ += std::clamp(lowTarget - lowGate_, -gateStep_, gateStep_);
     float dry[2] = {0.f, 0.f}, pd = 0.f, ps = 0.f, kd = 0.f, ks = 0.f;
@@ -436,13 +447,16 @@ void Engine::processHop() {
     const size_t w = mixPos_ & mask, r = (mixPos_ - static_cast<size_t>(firHalf_)) & mask;  // r：フィルタの中心の時刻
     gateRing_[w] = gate_;
     lowGateRing_[w] = lowGate_;
+    restRing_[w] = restGain_;
     const float g = gateRing_[r], extra = lowGateRing_[r] - g;
+    const float boost = std::max(1.f, restRing_[r]);  // 動かさない音を大きくした分
     float y[2] = {0.f, 0.f}, peak = 0.f;
     for (int c = 0; c < numCh_; ++c) {
-      mixDry_[c][w] = dry[c];
-      mixDiff_[c][w] = gv * cap * shifted_[c][i] - dry[c];
+      const float d = restGain_ * dry[c];
+      mixDry_[c][w] = d;
+      mixDiff_[c][w] = gv * cap * shifted_[c][i] - d;
       y[c] = mixDry_[c][r] + g * mixDiff_[c][r];
-      ceil_ = std::max(ceil_, std::abs(mixDry_[c][r]));
+      ceil_ = std::max(ceil_, std::abs(mixDry_[c][r]) / boost);
       if (std::abs(extra) > 1e-4f) {
         float low = 0.f;
         for (size_t k = 0; k < fir_.size(); ++k) low += fir_[k] * mixDiff_[c][(mixPos_ - k) & mask];
@@ -454,7 +468,7 @@ void Engine::processHop() {
     const float top = std::max(kCeiling, ceil_);
     limit_ += limitRelease_ * (1.f - limit_);
     if (limit_ * peak > top) limit_ = top / peak;
-    const float lim = p.limiter && g + std::abs(extra) > 1e-4f ? limit_ : 1.f;
+    const float lim = p.limiter && (g + std::abs(extra) > 1e-4f || boost > 1.f) ? limit_ : 1.f;
     for (int c = 0; c < numCh_; ++c) outFifo_[c][i] = lim * y[c];
     ceil_ *= ceilRelease_;
     ++mixPos_;

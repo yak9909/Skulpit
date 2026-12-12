@@ -19,8 +19,9 @@ std::vector<float> dist(float hz, float peak, float hz2 = 0.f, float peak2 = 0.f
   return l;
 }
 struct In { std::vector<float> l; float conf, db = -15.f, high = 0.05f; };
-std::vector<float> run(std::vector<In> in) {
+std::vector<float> run(std::vector<In> in, float strength = 0.5f) {
   PitchPath p;
+  p.setVoicing(strength);
   p.reset();
   std::vector<float> out;
   const size_t n = in.size();
@@ -73,6 +74,22 @@ TEST_CASE("path_rejects_noise_sibilant_and_background") {
   CHECK(after({std::vector<float>(PitchPath::kBins, 0.f), 0.03f}) == 0);       // 高さの手がかりが無い
   CHECK(after({dist(380, 4), 0.1f, -18.f, 0.8f}) == 0);                        // サ行（高域が主）
   CHECK(after({dist(82, 4), 0.2f, -42.f}) == 0);                               // 声よりずっと小さい背景のうなり
+}
+
+TEST_CASE("path_strength_monotonic") {
+  // 「声として扱う強さ」を上げるほど、声とみなすコマが増える（減ることはない）
+  std::vector<In> in;
+  for (int i = 0; i < 60; ++i) in.push_back({dist(200, 2.f + 0.08f * i), 0.1f + 0.5f * i / 59});
+  int last = -1, first = -1;
+  for (float s : {0.f, 0.25f, 0.5f, 0.75f, 1.f}) {
+    const auto out = run(in, s);
+    const int voiced = static_cast<int>(std::count_if(out.begin(), out.end(), [](float f) { return f > 0.f; }));
+    INFO("strength " << s << " voiced " << voiced << " before " << last);
+    CHECK(voiced >= last);
+    if (first < 0) first = voiced;
+    last = voiced;
+  }
+  CHECK(last > first);
 }
 
 TEST_CASE("path_is_not_pulled_by_idle_bias") {

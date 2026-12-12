@@ -76,6 +76,7 @@ struct OnnxDetector::Impl {
   std::atomic<int64_t> queued{0};
   int64_t taken = 0;
   std::atomic<bool> failed{false}, failNext{false}, quit{false};
+  std::atomic<float> voicing{0.5f};
   std::atomic<bool> wait{true};  // 画面側のスレッドから変えられる
   std::counting_semaphore<> wake{0};
   std::thread worker;
@@ -183,6 +184,7 @@ struct OnnxDetector::Impl {
       Ort::ThrowOnError(Ort::GetApi().Run(*session, nullptr, inNames, inPtrs, 3, outNames, 3, outPtrs));
     }
 
+    path.setVoicing(voicing.load(std::memory_order_relaxed));
     for (int k = kLeftFrames; k < kLeftFrames + kBatch; ++k) {
       double e = 1e-10, h = 1e-10;
       for (int i = (k - 1) * kModelHop; i < (k + 1) * kModelHop; ++i) {
@@ -242,6 +244,7 @@ bool OnnxDetector::load(const std::filesystem::path& model) {
   }
 }
 
+void OnnxDetector::setVoicing(float strength) { impl_->voicing = strength; }
 bool OnnxDetector::waits() const { return impl_->wait; }
 int OnnxDetector::runCount() const { return impl_->runs; }
 int OnnxDetector::loadCount() const { return impl_->loads; }

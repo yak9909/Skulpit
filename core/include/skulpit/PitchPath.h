@@ -15,6 +15,8 @@ public:
   static float binOf(float hz);
 
   void reset();
+  // 声として扱う強さ（0..1）。0.5 が標準で、大きいほど多くを声とみなす。reset では変わらない
+  void setVoicing(float strength) { strength_ = strength; }
   // logits：kBins 個。confidence：モデルの確信度。levelDb：音の大きさ（dBFS）。
   // highShare：3 kHz より上の電力の割合。kLatency フレーム前の F0（Hz、声でなければ 0）を返す。
   float push(const float* logits, float confidence, float levelDb, float highShare);
@@ -33,6 +35,7 @@ private:
 
   std::array<Frame, kRing> ring_{};
   std::array<float, kStates + 1> score_{}, next_{};
+  float strength_ = 0.5f;
   long n_ = 0;
   float peakDb_ = -60.f;
   float out1_ = 0.f, out2_ = 0.f;  // 広げる前の、1 つ前・2 つ前の結果
