@@ -366,22 +366,29 @@ void Engine::processHop() {
   shiftHop(hs);
 
   // 4. 有声の度合いで、シフトした音と元の音（シフトの遅れに合わせたもの）を切り替える。
-  //    いま出る音の時刻は、シフトに入れた音からシフトの遅れだけ前
+  //    いま出る音の時刻は、シフトに入れた音からシフトの遅れだけ前。
+  //    遅れは kHop の倍数とは限らないので、最初の turn サンプルはもう 1 つ前のフレームに当たる
   const long jo = j - shiftLatency_ / kHop;
-  const HopInfo& ho = hopAt(jo);
-  // 低域だけにするかは、前後の有声フレームの多数決で決める（細かい切り替わりを防ぐ）
-  int lowVotes = 0, votes = 0;
-  for (long k = jo - kVoteHops; k <= jo + kVoteHops; ++k) {
-    const HopInfo& h = hopAt(k);
-    votes += h.voiced;
-    lowVotes += h.voiced && h.lowOnly;
-  }
-  const bool lowOnly = 2 * lowVotes > votes;
+  const int turn = shiftLatency_ % kHop;
   // gate_ は全帯域、lowGate_ は低域の切り替え。サ行に声が重なる所では低域だけを動かす
-  const float gateTarget = ho.voiced && !lowOnly ? 1.f : 0.f, lowTarget = ho.voiced ? 1.f : 0.f;
+  float gateTarget = 0.f, lowTarget = 0.f;
+  auto aim = [&](long frame) {
+    // 低域だけにするかは、前後の有声フレームの多数決で決める（細かい切り替わりを防ぐ）
+    int lowVotes = 0, votes = 0;
+    for (long k = frame - kVoteHops; k <= frame + kVoteHops; ++k) {
+      const HopInfo& h = hopAt(k);
+      votes += h.voiced;
+      lowVotes += h.voiced && h.lowOnly;
+    }
+    const bool voiced = hopAt(frame).voiced;
+    gateTarget = voiced && 2 * lowVotes <= votes ? 1.f : 0.f;
+    lowTarget = voiced ? 1.f : 0.f;
+  };
+  aim(jo - 1);
   const size_t mask = gateRing_.size() - 1;
   const float gv = dbToGain(p.voiceGainDb);
   for (int i = 0; i < kHop; ++i) {
+    if (i == turn) aim(jo);
     gate_ += std::clamp(gateTarget - gate_, -gateStep_, gateStep_);
     lowGate_ += std::clamp(lowTarget - lowGate_, -gateStep_, gateStep_);
     float dry[2] = {0.f, 0.f}, pd = 0.f, ps = 0.f, kd = 0.f, ks = 0.f;

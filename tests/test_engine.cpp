@@ -317,6 +317,29 @@ TEST_CASE("engine_gate_timing_at_boundaries") {
   }
 }
 
+TEST_CASE("engine_gate_starts_on_frame_boundary") {
+  // 元の音からシフトした音へ移り始める時刻は、声と判定したフレームの頭ちょうどであること。
+  // シフトの遅れが kHop の倍数でなくても（サンプルレートごとに違う）ずれない
+  for (double sr : {22050.0, 44100.0, 48000.0, 88200.0, 96000.0}) {
+    auto x = testsig::whiteNoise(static_cast<int>(0.6 * sr), 0.05f, 21);
+    const auto v = testsig::vowel(sr, 160, 0.6);
+    x.insert(x.end(), v.begin(), v.end());
+    Params p;
+    p.shiftMode = ShiftMode::Psola;
+    p.retuneMs = 0;
+    Engine e = makeEngine(sr, p, TargetSource::Fixed);
+    e.target().setFixedNote(67);
+    const size_t lat = static_cast<size_t>(e.latencySamples());
+    x.resize(x.size() + lat, 0.f);
+    const auto y = runEngine(e, x, 512);
+    size_t t = 0;
+    while (t + lat < y.size() && y[t + lat] == x[t]) ++t;
+    INFO("sr " << sr << " first change at " << t << " (" << t % kHop << " into the frame)");
+    REQUIRE(t + lat < y.size());
+    CHECK(t % kHop <= 1);
+  }
+}
+
 TEST_CASE("engine_fast_glide_keeps_target") {
   const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World);
   INFO("mode " << static_cast<int>(mode));
