@@ -28,15 +28,16 @@ struct ShiftControl {
 
 struct Params {
   ShiftMode shiftMode = ShiftMode::Psola;
-  float voiceStrength = 0.5f;      // 0..1 声として扱う強さ
+  float voiceStrength = 0.5f;      // 0..1 声として扱う強さ（未実装。計画2でつまみと一緒に作る）
   float keepInflection = 0.0f;     // 0..1 抑揚を残す量
   float retuneMs = 20.0f;          // 目標へ移る時間
   int   octaveShift = 0;           // -2..+2
   FormantMode formantMode = FormantMode::TrueEnvelope;
   float formantShiftSemis = 0.0f;  // -12..+12
   float formantFollow = 0.0f;      // 0..1 声の質感を高さと一緒に動かす割合（formantMode が None なら 1 とみなす）
-  float noiseSync = 0.7f;          // 0..1 声以外を周期になじませる量
-  float voiceGainDb = 0.0f, residualGainDb = 0.0f;
+  float noiseSync = 0.7f;          // 0..1 声以外を周期になじませる量（いまの方式では使わない）
+  float voiceGainDb = 0.0f;         // 動かした声の音量
+  float residualGainDb = 0.0f;      // 声以外の音量（いまの方式では使わない）
   bool limiter = true;             // 動かした音が 0 dBFS を超えないようにする（元の音は変えない）
   NoMidiMode noMidiMode = NoMidiMode::Scale;
   int   scaleRoot = 0;             // 0 = C

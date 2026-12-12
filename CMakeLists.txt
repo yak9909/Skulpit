@@ -17,8 +17,7 @@ FetchContent_Declare(Catch2
   GIT_SHALLOW TRUE)
 FetchContent_Declare(dr_libs
   GIT_REPOSITORY https://github.com/mackron/dr_libs.git
-  GIT_TAG master
-  GIT_SHALLOW TRUE)
+  GIT_TAG dfbebc36e7a17a0f9511798c1bd77d96f0e74413)
 FetchContent_Declare(signalsmith-stretch
   GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git
   GIT_TAG 1.4.0
@@ -32,7 +31,8 @@ set(DR_LIBS_DIR ${dr_libs_SOURCE_DIR})
 
 # ONNX Runtime（CPU 版、配布済みのバイナリ。MIT）
 FetchContent_Declare(onnxruntime
-  URL https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip)
+  URL https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip
+  URL_HASH SHA256=aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127)
 FetchContent_GetProperties(onnxruntime)
 if(NOT onnxruntime_POPULATED)
   FetchContent_Populate(onnxruntime)

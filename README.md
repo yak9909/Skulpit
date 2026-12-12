@@ -10,7 +10,7 @@
 
 ## ビルド
 
-Windows、Visual Studio 2022（Build Tools 可）、CMake 3.25 以上。依存（Catch2、dr_libs、ONNX Runtime）は CMake が取ってきます。
+Windows、Visual Studio 2022（Build Tools 可）、CMake 3.25 以上。依存（Catch2、dr_libs、ONNX Runtime、Signalsmith Stretch）は CMake が取ってきます。
 
 ```sh
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
@@ -27,7 +27,7 @@ skulpit-cli --in in.wav --out out.wav [--target sine|fixed|scale|midi]
             [--sine-center auto|<MIDI ノート>] [--sine-depth 12] [--sine-period 4]
             [--note <MIDI ノート>] [--midi <file.mid>]
             [--shift psola|stretch|world] [--formant-follow 0..1]
-            [--formant none|cepstrum|lpc|true] [--keep-inflection 0..1] [--voice-strength 0..1]
+            [--formant none|true] [--keep-inflection 0..1]
             [--block 512] [--model <onnx>]
 ```
 

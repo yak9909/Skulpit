@@ -125,6 +125,55 @@ TEST_CASE("engine_more_channels_than_prepared") {
   CHECK(std::all_of(b.begin(), b.end(), [](float v) { return v == 0.f; }));
 }
 
+TEST_CASE("engine_fewer_channels_than_prepared") {
+  // 2 チャンネルで準備した後に 1 チャンネルだけ渡されても、L/R に同じ音を入れたときと同じ結果になる
+  Engine one, two;
+  start(one, 2);
+  start(two, 2);
+  auto x = testsig::vowel(48000, 150, 1.5), l = x, r = x;
+  float* a[1] = {x.data()};
+  float* b[2] = {l.data(), r.data()};
+  one.process(a, 1, static_cast<int>(x.size()));
+  two.process(b, 2, static_cast<int>(l.size()));
+  CHECK(x == l);
+}
+
+TEST_CASE("engine_bypass_leaves_voice_untouched") {
+  // 「MIDI が無ければ動かさない」設定では、声も 1 サンプルも変えずに通す。ノートがある間だけ動かす
+  const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World);
+  Engine e;
+  start(e, 1, mode);
+  Params p;
+  p.shiftMode = mode;
+  p.retuneMs = 0;
+  p.noMidiMode = NoMidiMode::Bypass;
+  e.setParams(p);
+  e.target().setSource(TargetSource::Midi);
+  const auto in = testsig::vowel(48000, 150, 4.0);
+  auto x = in;
+  const size_t lat = static_cast<size_t>(e.latencySamples()), block = 480;
+  x.resize((x.size() + lat) / block * block, 0.f);
+  const size_t on = 72000, off = 120000;
+  for (size_t i = 0; i < x.size(); i += block) {
+    if (i == on) e.target().noteOn(60);
+    if (i == off) e.target().noteOff(60);
+    float* ch[1] = {x.data() + i};
+    e.process(ch, 1, static_cast<int>(block));
+  }
+  // ノートの時刻は、検出の遅れの分だけ前の音に効く
+  const size_t from = on - static_cast<size_t>(e.pitchLatencySamples()), to = off - static_cast<size_t>(e.pitchLatencySamples());
+  auto same = [&](size_t a, size_t b) {
+    for (size_t i = a; i < b; ++i) if (x[i + lat] != in[i]) return false;
+    return true;
+  };
+  INFO("mode " << static_cast<int>(mode));
+  CHECK(same(0, from - 1000));
+  CHECK(same(to + 2000, in.size() - 1000));
+  const double f = testsig::estimateF0(x, 48000, static_cast<int>(lat + (from + to) / 2), 9600);
+  INFO("got " << f);
+  CHECK(std::abs(f - 261.63) <= 0.02 * 261.63);
+}
+
 TEST_CASE("engine_nan_input_safe") {
   const ShiftMode mode = GENERATE(ShiftMode::Stretch, ShiftMode::Psola, ShiftMode::World);
   Engine e;

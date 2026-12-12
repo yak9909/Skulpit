@@ -27,7 +27,7 @@ const char* kUsage =
     "  [--target sine|fixed|scale|midi] [--sine-center auto|<midi note>] [--sine-depth 12]\n"
     "  [--sine-period 4] [--note <midi note>] [--midi <file.mid>]\n"
     "  [--shift psola|stretch|world] [--formant-follow 0..1]\n"
-    "  [--formant none|cepstrum|lpc|true] [--keep-inflection 0..1] [--voice-strength 0..1]\n"
+    "  [--formant none|true] [--keep-inflection 0..1]\n"
     "  [--level <rms dB>] [--block 512] [--model <onnx>]\n";
 
 struct Wav { unsigned channels = 0; unsigned sr = 0; std::vector<float> data; };  // インターリーブ
@@ -133,13 +133,7 @@ int runCli(const std::vector<std::string>& args) {
   p.shiftMode = shift == "stretch" ? ShiftMode::Stretch : shift == "world" ? ShiftMode::World : ShiftMode::Psola;
   p.formantFollow = std::clamp(std::stof(get("formant-follow", "0")), 0.f, 1.f);
   p.keepInflection = std::stof(get("keep-inflection", "0"));
-  p.voiceStrength = std::stof(get("voice-strength", "0.5"));
-  p.noiseSync = std::stof(get("noise-sync", "0.7"));
   const int block = std::max(1, std::stoi(get("block", "512")));
-  // 切り分け用：--solo voice|residual で片方だけを出す
-  const std::string solo = get("solo", "");
-  if (solo == "voice") p.residualGainDb = -200.f;
-  if (solo == "residual") p.voiceGainDb = -200.f;
   const std::filesystem::path model = a.count("model") ? std::filesystem::path(a["model"]) : defaultModel();
 
   // 切り分け用：--shift-only <半音>。検出も分離も使わず、全体を一定量だけ動かす

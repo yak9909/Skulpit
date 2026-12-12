@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <filesystem>
 #include <vector>
 
@@ -49,7 +50,7 @@ private:
       return y;
     }
   };
-  struct HopInfo { float srcHz = 0.f, targetHz = 0.f, ratio = 1.f; bool voiced = false, lowOnly = false; };  // lowOnly：低域だけ動かす
+  struct HopInfo { float srcHz = 0.f, targetHz = 0.f, ratio = 1.f; bool voiced = false, lowOnly = false; };  // voiced：動かす声の区間。lowOnly：低域だけ動かす
   static constexpr int kRing = 1024;  // hops_ の長さ（シフトの出力の遅れ / kHop より長いこと）
 
   // 2 次の IIR フィルタ
@@ -70,8 +71,8 @@ private:
   void shiftHop(const HopInfo& now);
   void resetShifter(ShiftMode mode);
   void runShifter(ShiftMode mode, float* const* out, const HopInfo& now);
-  PitchFrame extendEdge(PitchFrame pf, long j, bool& lowOnly);
-  const HopInfo& hopAt(long k) const;
+  PitchFrame extendEdge(PitchFrame pf, int64_t j, bool& lowOnly);
+  const HopInfo& hopAt(int64_t k) const;
 
   double sr_ = 48000;
   int numCh_ = 1;
@@ -92,12 +93,12 @@ private:
   // 遅れ（サンプル）
   int yinDelay_ = 0;  // YIN に渡す音を遅らせる量（AI の検出と遅れをそろえるため）
   int detLatency_ = 0, pitchLatency_ = 0, shiftLatency_ = 0, latency_ = 0;  // shiftLatency_ はどの方式でも同じ
-  long hopCount_ = 0;
+  int64_t hopCount_ = 0;
   // バッファ
   int fifoPos_ = 0;
   std::vector<std::vector<float>> inFifo_, outFifo_, delayed_, shifted_, shiftedNext_;
   std::vector<float> mono_, yinHist_, monoRing_, refineFrame_;
-  long monoCount_ = 0;
+  int64_t monoCount_ = 0;
   // 声の端とサ行が重なる所の扱い
   Biquad lowA_, lowB_, highF_, envLow_, envHigh_;
   std::vector<float> lowRing_, envRing_;  // 低域の音と、高域の音の大きさの動き

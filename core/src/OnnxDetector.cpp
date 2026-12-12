@@ -71,7 +71,7 @@ struct OnnxDetector::Impl {
   std::atomic<int64_t> queued{0};
   int64_t taken = 0;
   std::atomic<bool> failed{false}, failNext{false}, quit{false};
-  bool wait = true;
+  std::atomic<bool> wait{true};  // 画面側のスレッドから変えられる
   std::counting_semaphore<> wake{0};
   std::thread worker;
 

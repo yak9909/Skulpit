@@ -30,8 +30,8 @@ void Engine::Biquad::design(double hz, double sr, bool high) {
   a2 = static_cast<float>((1.0 - q * w + w * w) * g);
 }
 
-const Engine::HopInfo& Engine::hopAt(long k) const {
-  const long newest = hopCount_ - 1 - pitchLatency_ / kHop;
+const Engine::HopInfo& Engine::hopAt(int64_t k) const {
+  const int64_t newest = hopCount_ - 1 - pitchLatency_ / kHop;
   if (k < 0 || k > newest || k <= newest - kRing) return empty_;
   return hops_[static_cast<size_t>(k % kRing)];
 }
@@ -166,12 +166,12 @@ void Engine::process(float* const* channels, int numChannels, int numSamples) {
   if (numChannels <= 0 || !channels) return;
   const int nc = std::min(numChannels, numCh_);
   for (int i = 0; i < numSamples; ++i) {
+    // 入力と出力は同じ場所なので、全チャンネルを読み終えてから書く
     for (int c = 0; c < numCh_; ++c) {
-      float x = channels[std::min(c, nc - 1)][i];
-      if (!std::isfinite(x)) x = 0.f;
-      inFifo_[c][fifoPos_] = x;
-      if (c < nc) channels[c][i] = outFifo_[c][fifoPos_];
+      const float x = channels[std::min(c, nc - 1)][i];
+      inFifo_[c][fifoPos_] = std::isfinite(x) ? x : 0.f;
     }
+    for (int c = 0; c < nc; ++c) channels[c][i] = outFifo_[c][fifoPos_];
     for (int c = numCh_; c < numChannels; ++c) channels[c][i] = 0.f;
     if (++fifoPos_ == kHop) {
       fifoPos_ = 0;
@@ -181,16 +181,16 @@ void Engine::process(float* const* channels, int numChannels, int numSamples) {
 }
 
 // 声の端を、低域の周期がはっきりしている間だけ延ばす。サ行が重なる所は lowOnly にする。
-PitchFrame Engine::extendEdge(PitchFrame pf, long j, bool& lowOnly) {
+PitchFrame Engine::extendEdge(PitchFrame pf, int64_t j, bool& lowOnly) {
   lowOnly = false;
   if (j < 4) return pf;
   const size_t mask = power_.size() - 1;
   HopPower w;
-  for (long k = j - 3; k <= j + 3; ++k) {
+  for (int64_t k = j - 3; k <= j + 3; ++k) {
     const HopPower& q = power_[static_cast<size_t>(k) & mask];
     w.all += q.all; w.low += q.low; w.high += q.high;
   }
-  const long start = j * kHop + kHop / 2 - refiner_.frameLength() / 2;
+  const int64_t start = j * kHop + kHop / 2 - refiner_.frameLength() / 2;
   // ring の、フレームの中心に合わせた所を、hz の近くの周期で調べる
   auto periodic = [&](const std::vector<float>& ring, float hz, float& miss) {
     for (int k = 0; k < refiner_.frameLength(); ++k)
@@ -323,8 +323,8 @@ void Engine::processHop() {
     raw.f0Hz = n > 0 ? cand[0].f0Hz : 0.f;
     if (raw.f0Hz > 0.f) {
       // 検出したフレーム（detLatency 前の hop）の中心に合わせた音で、近くだけを細かく測り直す
-      const long center = monoCount_ - detLatency_ - kHop / 2;
-      const long start = center - refiner_.frameLength() / 2;
+      const int64_t center = monoCount_ - detLatency_ - kHop / 2;
+      const int64_t start = center - refiner_.frameLength() / 2;
       if (start >= 0) {
         for (int k = 0; k < refiner_.frameLength(); ++k)
           refineFrame_[k] = monoRing_[static_cast<size_t>(start + k) & (monoRing_.size() - 1)];
@@ -340,15 +340,15 @@ void Engine::processHop() {
   PitchFrame pf = smoother_.push(raw);
 
   // 2. 目標（hop j の時刻で計算する）
-  const long j = hopCount_ - pitchLatency_ / kHop;
+  const int64_t j = hopCount_ - pitchLatency_ / kHop;
   ++hopCount_;
   if (j >= 0) {
     HopInfo h;
     pf = extendEdge(pf, j, h.lowOnly);
     h.srcHz = pf.f0Hz;
-    h.voiced = pf.f0Hz > 0.f;
     h.targetHz = target_.next(pf.f0Hz, p);
-    h.ratio = (h.targetHz > 0.f && pf.f0Hz > 0.f) ? h.targetHz / pf.f0Hz : 1.f;
+    h.voiced = pf.f0Hz > 0.f && h.targetHz > 0.f;  // 目標が無い（Bypass）声は、元の音のまま通す
+    h.ratio = h.voiced ? h.targetHz / pf.f0Hz : 1.f;
     hops_[static_cast<size_t>(j % kRing)] = h;
     lastFrame_ = pf;
     lastLowOnly_ = h.lowOnly;
@@ -368,14 +368,14 @@ void Engine::processHop() {
   // 4. 有声の度合いで、シフトした音と元の音（シフトの遅れに合わせたもの）を切り替える。
   //    いま出る音の時刻は、シフトに入れた音からシフトの遅れだけ前。
   //    遅れは kHop の倍数とは限らないので、最初の turn サンプルはもう 1 つ前のフレームに当たる
-  const long jo = j - shiftLatency_ / kHop;
+  const int64_t jo = j - shiftLatency_ / kHop;
   const int turn = shiftLatency_ % kHop;
   // gate_ は全帯域、lowGate_ は低域の切り替え。サ行に声が重なる所では低域だけを動かす
   float gateTarget = 0.f, lowTarget = 0.f;
-  auto aim = [&](long frame) {
+  auto aim = [&](int64_t frame) {
     // 低域だけにするかは、前後の有声フレームの多数決で決める（細かい切り替わりを防ぐ）
     int lowVotes = 0, votes = 0;
-    for (long k = frame - kVoteHops; k <= frame + kVoteHops; ++k) {
+    for (int64_t k = frame - kVoteHops; k <= frame + kVoteHops; ++k) {
       const HopInfo& h = hopAt(k);
       votes += h.voiced;
       lowVotes += h.voiced && h.lowOnly;
