@@ -6,6 +6,7 @@
 
 #include "AllocGuard.h"
 #include "Parameters.h"
+#include "PluginEditor.h"
 #include "PluginProcessor.h"
 #include "TestSignals.h"
 #include "skulpit/OnnxRuntime.h"
@@ -232,4 +233,33 @@ TEST_CASE("plugin_big_block_safe") {
   const auto x = voice(2.0);
   const std::vector<std::pair<int, juce::MidiMessage>> notes = {{30000, juce::MidiMessage::noteOn(1, 60, 0.8f)}};
   CHECK(a.play(x, notes) == b.play(x, notes, 8192));
+}
+
+TEST_CASE("plugin_editor_snapshot") {
+  // 画面を描いて PNG に残す（目で確かめるため）。100% と 150% の大きさで
+  Rig r;
+  r.set(ids::retune, 60);
+  r.set(ids::formantShift, -3);
+  std::unique_ptr<juce::AudioProcessorEditor> e(r.p.createEditor());
+  auto* editor = dynamic_cast<SkulpitEditor*>(e.get());
+  REQUIRE(editor != nullptr);
+  std::vector<float> contour;
+  for (int ms = 0; ms < 4500; ++ms) contour.push_back(ms % 1500 > 1250 ? 0.f : static_cast<float>(190 + 50 * std::sin(ms * 0.004)));
+  std::vector<skulpit::HistoryPoint> points;
+  for (int i = 0; i < 1500; ++i) {
+    const float hz = contour[static_cast<size_t>(i * 128 / 48)];
+    const float target = hz > 0 ? skulpit::midiToHz(static_cast<float>(60 + 4 * (i / 350 % 3))) : 0.f;
+    points.push_back({hz, target, hz > 0, i % 500 < 40});
+  }
+  editor->graph().setSampleRate(kSr);
+  editor->graph().add(points.data(), static_cast<int>(points.size()));
+  for (const float scale : {1.f, 1.5f}) {
+    const auto image = editor->createComponentSnapshot(editor->getLocalBounds(), true, scale);
+    const auto file = juce::File::getCurrentWorkingDirectory().getChildFile("editor_" + juce::String(juce::roundToInt(scale * 100)) + ".png");
+    file.deleteFile();
+    juce::FileOutputStream out(file);
+    REQUIRE(out.openedOk());
+    CHECK(juce::PNGImageFormat().writeImageToStream(image, out));
+    CHECK(image.getWidth() == juce::roundToInt(720 * scale));
+  }
 }

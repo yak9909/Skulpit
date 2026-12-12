@@ -38,6 +38,7 @@ public:
   void setStateInformation(const void*, int) override;
 
   bool usingModel() const { return usingModel_; }
+  skulpit::HistoryFifo& history() { return engine_.history(); }  // 画面のスレッドだけが読む
 
   juce::AudioProcessorValueTreeState state;
 

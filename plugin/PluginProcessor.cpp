@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "Parameters.h"
+#include "PluginEditor.h"
 #include "skulpit/OnnxRuntime.h"
 
 namespace {
@@ -130,6 +131,6 @@ void SkulpitProcessor::setStateInformation(const void* data, int size) {
   }
 }
 
-juce::AudioProcessorEditor* SkulpitProcessor::createEditor() { return new juce::GenericAudioProcessorEditor(*this); }
+juce::AudioProcessorEditor* SkulpitProcessor::createEditor() { return new SkulpitEditor(*this); }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new SkulpitProcessor(); }

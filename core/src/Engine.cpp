@@ -420,6 +420,10 @@ void Engine::processHop() {
     restTarget = h.srcHz > 0.f && full ? 1.f : rest;  // 目標が無くてそのまま通す声は、声以外に数えない
   };
   aim(jo - 1);
+  {
+    const HopInfo& h = hopAt(jo);
+    history_->push({h.srcHz, h.targetHz, h.voiced, h.lowOnly});
+  }
   const size_t mask = gateRing_.size() - 1;
   const float gvTo = dbToGain(p.voiceGainDb), gvFrom = voiceGain_ < 0.f ? gvTo : voiceGain_;
   voiceGain_ = gvTo;

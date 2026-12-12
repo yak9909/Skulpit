@@ -2,8 +2,10 @@
 #include <cstdint>
 #include <array>
 #include <filesystem>
+#include <memory>
 #include <vector>
 
+#include "skulpit/HistoryFifo.h"
 #include "skulpit/OnnxDetector.h"
 #include "skulpit/PitchRefiner.h"
 #include "skulpit/PitchSmoother.h"
@@ -39,6 +41,7 @@ public:
   void simulateModelFailure() { onnx_.simulateFailure(); }  // 試験用
   PitchFrame lastDetected() const { return lastFrame_; }
   float lastTargetHz() const { return lastTarget_; }
+  HistoryFifo& history() { return *history_; }  // 1 hop に 1 点。時刻は、その hop で出る音のもの
   bool lastLowOnly() const { return lastLowOnly_; }  // 低域だけを動かすフレームか
 
 private:
@@ -130,6 +133,7 @@ private:
   std::vector<Delay> audioDelay_d_, dryDelay_d_;
   std::vector<HopInfo> hops_;
   HopInfo empty_{};
+  std::unique_ptr<HistoryFifo> history_ = std::make_unique<HistoryFifo>();
   float gate_ = 0.f, gateStep_ = 0.f;
   float heldRatio_ = 1.f, heldHz_ = 0.f;  // 直前の有声の値
   float powCoef_ = 0.f, dryPow_ = 0.f, shiftPow_ = 0.f, peakRelease_ = 0.f, dryPeak_ = 0.f, shiftPeak_ = 0.f;
