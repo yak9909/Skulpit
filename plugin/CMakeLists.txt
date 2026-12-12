@@ -25,5 +25,10 @@ target_compile_definitions(Skulpit PUBLIC
   JUCE_USE_CURL=0
   JUCE_VST3_CAN_REPLACE_VST2=0)
 target_link_libraries(Skulpit
-  PRIVATE juce::juce_audio_utils
+  PRIVATE juce::juce_audio_utils skulpit-core
   PUBLIC juce::juce_recommended_config_flags)
+
+# 検出に要る DLL とモデルを、プラグイン本体の横に置く
+add_custom_command(TARGET Skulpit_VST3 POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SKULPIT_ORT_DLL} $<TARGET_FILE_DIR:Skulpit_VST3>
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SKULPIT_MODEL} $<TARGET_FILE_DIR:Skulpit_VST3>)

@@ -1,0 +1,56 @@
+#include "Parameters.h"
+
+namespace {
+juce::String u8(const char* s) { return juce::String::fromUTF8(s); }
+constexpr uint16_t kScales[] = {0x0FFF, 0x0AB5, 0x05AD, 0x0295, 0x04A9};
+} // namespace
+
+juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
+  using Range = juce::NormalisableRange<float>;
+  juce::AudioProcessorValueTreeState::ParameterLayout l;
+  auto add = [&](const char* id, const char* name, Range range, float def, const char* unit) {
+    l.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{id, 1}, u8(name), range, def,
+                                                      juce::AudioParameterFloatAttributes().withLabel(u8(unit))));
+  };
+  auto choice = [&](const char* id, const char* name, juce::StringArray items, int def) {
+    l.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{id, 1}, u8(name), items, def));
+  };
+  // 並びは skulpit::ShiftMode と同じ
+  choice(ids::shiftMode, "動かし方", {u8("周波数で動かす（Stretch）"), u8("波を並べ直す（PSOLA）"), u8("声を作り直す（World）")}, 1);
+  add(ids::formantFollow, "声の質感の追従", {0.f, 100.f, 1.f}, 0.f, "%");
+  add(ids::formantShift, "声の質感のずらし", {-12.f, 12.f, 0.1f}, 0.f, "半音");
+  add(ids::voiceStrength, "声として扱う強さ", {0.f, 100.f, 1.f}, 50.f, "%");
+  add(ids::keepInflection, "抑揚を残す量", {0.f, 100.f, 1.f}, 0.f, "%");
+  add(ids::retune, "移る速さ", {0.f, 500.f, 1.f, 0.5f}, 20.f, "ms");
+  l.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{ids::octave, 1}, u8("オクターブ移動"), -2, 2, 0));
+  choice(ids::noMidi, "ノートがないとき", {u8("音階に合わせる"), u8("そのまま通す")}, 0);
+  choice(ids::scaleRoot, "キー", {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"}, 0);
+  choice(ids::scaleType, "音階", {u8("クロマチック"), u8("メジャー"), u8("マイナー"), u8("メジャーペンタ"), u8("マイナーペンタ")}, 0);
+  add(ids::bendRange, "ベンドの幅", {0.f, 24.f, 1.f}, 2.f, "半音");
+  add(ids::voiceGain, "声の音量", {-24.f, 12.f, 0.1f}, 0.f, "dB");
+  add(ids::residualGain, "声以外の音量", {-24.f, 12.f, 0.1f}, 0.f, "dB");
+  l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{ids::limiter, 1}, u8("音割れ防止"), true));
+  l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{ids::bypass, 1}, u8("バイパス"), false));
+  return l;
+}
+
+skulpit::Params readParams(const juce::AudioProcessorValueTreeState& s) {
+  auto v = [&](const char* id) { return s.getRawParameterValue(id)->load(std::memory_order_relaxed); };
+  auto index = [&](const char* id, int count) { return juce::jlimit(0, count - 1, juce::roundToInt(v(id))); };
+  skulpit::Params p;
+  p.shiftMode = static_cast<skulpit::ShiftMode>(index(ids::shiftMode, 3));
+  p.formantFollow = v(ids::formantFollow) / 100.f;
+  p.formantShiftSemis = v(ids::formantShift);
+  p.voiceStrength = v(ids::voiceStrength) / 100.f;
+  p.keepInflection = v(ids::keepInflection) / 100.f;
+  p.retuneMs = v(ids::retune);
+  p.octaveShift = juce::roundToInt(v(ids::octave));
+  p.noMidiMode = index(ids::noMidi, 2) == 0 ? skulpit::NoMidiMode::Scale : skulpit::NoMidiMode::Bypass;
+  p.scaleRoot = index(ids::scaleRoot, 12);
+  p.scaleMask = kScales[index(ids::scaleType, 5)];
+  p.pitchBendRangeSemis = v(ids::bendRange);
+  p.voiceGainDb = v(ids::voiceGain);
+  p.residualGainDb = v(ids::residualGain);
+  p.limiter = v(ids::limiter) > 0.5f;
+  return p;
+}
