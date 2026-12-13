@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <random>
+#include <thread>
 #include <vector>
 
 #include "AllocGuard.h"
@@ -39,6 +40,13 @@ struct Rig {
     p.setPlayHead(&head);
     p.setNonRealtime(true);  // いつも同じ結果になるよう、検出を待つ
     p.prepareToPlay(kSr, block);
+  }
+  // 画面のスレッドの仕事（準備のやり直しなど）を進める
+  void pump(int ms = 50) { juce::MessageManager::getInstance()->runDispatchLoopUntil(ms); }
+  bool waitForCache() {
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    for (int i = 0; i < 2000 && !p.cache().idle(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    return p.cache().idle() && p.cache().lastPage() >= 0;
   }
   void set(const char* id, float value) {
     auto* q = p.state.getParameter(id);
@@ -171,7 +179,7 @@ TEST_CASE("plugin_state_roundtrip") {
   juce::MemoryBlock data;
   a.p.getStateInformation(data);
   b.p.setStateInformation(data.getData(), static_cast<int>(data.getSize()));
-  REQUIRE(a.p.getParameters().size() == 23);
+  REQUIRE(a.p.getParameters().size() == 25);
   for (int i = 0; i < a.p.getParameters().size(); ++i) {
     auto *p = a.p.getParameters()[i], *q = b.p.getParameters()[i];
     INFO(p->getName(64));
@@ -276,11 +284,103 @@ TEST_CASE("plugin_latency_mode_switch") {
   CHECK(q.p.getLatencySamples() == fast);
 }
 
+TEST_CASE("plugin_cache_record_and_play") {
+  const auto x = voice(4.0);
+  const std::vector<std::pair<int, juce::MidiMessage>> notes = {{0, juce::MidiMessage::noteOn(1, 60, 0.8f)}};
+  auto pitch = [](const std::vector<float>& y, int at) { return testsig::estimateF0(y, kSr, at, 9600); };
+  auto replay = [&](Rig& r, const std::vector<float>& in, bool withNotes = true) {
+    r.head.playing = false;
+    r.play(std::vector<float>(512, 0.f), {{0, juce::MidiMessage::allNotesOff(1)}});
+    r.head.playing = true;
+    r.head.sample = 0;
+    return r.play(in, withNotes ? notes : std::vector<std::pair<int, juce::MidiMessage>>{});
+  };
+  Rig r;
+  r.set(ids::retune, 0);
+  r.set(ids::noMidi, 1);
+  const int slow = r.p.getLatencySamples();
+  r.set(ids::cacheMode, 1);
+  r.pump(120);
+  CHECK(r.p.getLatencySamples() == slow);  // 録音中は、選んだ反応の速さのまま
+  replay(r, x);
+  REQUIRE(r.waitForCache());
+
+  for (const bool silent : {false, true}) {
+    r.set(ids::cacheGap, silent ? 1.f : 0.f);
+    r.set(ids::cacheMode, 2);
+    r.pump();
+    const int lat = r.p.getLatencySamples();
+    INFO("silent " << silent << " latency " << lat);
+    CHECK((silent ? lat == 0 : lat > 0 && lat < 0.05 * kSr));
+    auto y = replay(r, x);
+    CHECK(std::abs(pitch(y, 48000) - 261.63) < 5);
+    // 声の頭から、遅れの分だけで鳴り始める
+    size_t first = 0;
+    while (first < y.size() && std::abs(y[first]) < 1e-3f) ++first;
+    CHECK(first <= static_cast<size_t>(lat) + 1500);
+
+    // 途中を変えると、そこだけ代わりの音になる
+    auto edited = x;
+    for (size_t i = 96000; i < 120000; ++i) edited[i] *= 0.7f;
+    y = replay(r, edited);
+    float peak = 0.f;
+    for (size_t i = 100000; i < 118000; ++i) peak = std::max(peak, std::abs(y[i]));
+    if (silent) CHECK(peak == 0.f);
+    else CHECK(std::abs(pitch(y, 108000) - 261.63) < 5);
+    CHECK(std::abs(pitch(y, 48000) - 261.63) < 5);
+    CHECK(r.p.cache().state(108000 / skulpit::TimelineCache::kPage) == skulpit::TimelineCache::State::Changed);
+    replay(r, x);
+  }
+  r.p.clearCache();
+  CHECK(r.p.cache().lastPage() == -1);
+  const auto y = replay(r, x);
+  CHECK(std::all_of(y.begin() + 512, y.end(), [](float v) { return v == 0.f; }));  // 無音の設定のまま、何も無い
+}
+
+TEST_CASE("plugin_cache_uses_quality_shift") {
+  // リアルタイムでは使えない方式（Stretch）でも、キャッシュの再生では使える
+  Rig r;
+  r.set(ids::shiftMode, 0);
+  r.set(ids::latencyMode, 2);
+  r.set(ids::cacheMode, 1);
+  r.pump(120);
+  const auto x = voice(2.0);
+  r.play(x);
+  REQUIRE(r.waitForCache());
+  r.set(ids::cacheGap, 1);
+  r.set(ids::cacheMode, 2);
+  r.pump();
+  r.head.playing = false;
+  r.play(std::vector<float>(512, 0.f));
+  r.head.playing = true;
+  r.head.sample = 0;
+  const auto y = r.play(x);
+  CHECK(std::abs(y[60000]) + std::abs(y[60050]) + std::abs(y[60100]) > 0.f);
+}
+
 TEST_CASE("plugin_editor_snapshot") {
   // 画面を描いて PNG に残す（目で確かめるため）。100% と 150% の大きさで
   Rig r;
   r.set(ids::retune, 60);
   r.set(ids::formantShift, -3);
+  // 帯に 3 つの状態が出るよう、録音してから一部を変えて再生する
+  r.set(ids::cacheMode, 1);
+  r.pump(120);
+  const auto song = voice(12.0);
+  for (size_t i = 0; i < song.size(); i += 48000) {
+    r.play({song.begin() + static_cast<long>(i), song.begin() + static_cast<long>(std::min(song.size(), i + 48000))});
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+  }
+  REQUIRE(r.waitForCache());
+  auto edited = song;
+  for (size_t i = 5 * 48000; i < 6 * 48000; ++i) edited[i] *= 0.8f;
+  r.set(ids::cacheMode, 2);
+  r.pump();
+  r.head.playing = false;
+  r.play(std::vector<float>(512, 0.f));
+  r.head.playing = true;
+  r.head.sample = 0;
+  r.play({edited.begin(), edited.begin() + 8 * 48000});
   std::unique_ptr<juce::AudioProcessorEditor> e(r.p.createEditor());
   auto* editor = dynamic_cast<SkulpitEditor*>(e.get());
   REQUIRE(editor != nullptr);

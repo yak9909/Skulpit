@@ -21,6 +21,7 @@ class TimelineCache {
 public:
   static constexpr int kSeg = 128, kSegs = 64, kPage = kSeg * kSegs;  // 1 ページは約 0.17 秒
   static constexpr int kSpread = 5;  // 変更の影響が及ぶとみなす、前後のページ数（約 0.9 秒）
+  static constexpr int kJoin = kSeg * 4;  // つなぎ目をぼかす長さ（約 11 ms）
   enum class State : uint8_t { Empty, Waiting, Ready, Changed };  // 未録音、作っている途中、使える、変更あり
 
   TimelineCache();
@@ -73,9 +74,10 @@ private:
     std::atomic<uint64_t> key{0};
     std::atomic<bool> made{false};
     uint32_t job = 0;
-    bool hasLead = false;
+    bool hasLead = false, hasTail = false;
     std::array<std::array<float, kPage>, 2> out{};
-    std::array<std::array<float, kSeg * 4>, 2> lead{};  // このページの直前の音（前のページとのつなぎ目用）
+    // 別々に作ったページとのつなぎ目用：このページの直前の音と、直後の音
+    std::array<std::array<float, kJoin>, 2> lead{}, tail{};
   };
 
   Page* page(int64_t index) const;

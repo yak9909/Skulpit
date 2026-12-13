@@ -17,6 +17,8 @@ SkulpitEditor::Look::Look() {
   setColour(juce::PopupMenu::textColourId, style::text);
   setColour(juce::PopupMenu::highlightedBackgroundColourId, style::accent);
   setColour(juce::PopupMenu::highlightedTextColourId, style::graphBack);
+  setColour(juce::TextButton::buttonColourId, style::track);
+  setColour(juce::TextButton::textColourOffId, style::text);
   setColour(juce::TooltipWindow::backgroundColourId, style::graphBack);
   setColour(juce::TooltipWindow::textColourId, style::text);
   setColour(juce::TooltipWindow::outlineColourId, style::track);
@@ -26,6 +28,7 @@ juce::Font SkulpitEditor::Look::getLabelFont(juce::Label& l) {
   return dynamic_cast<juce::Slider*>(l.getParentComponent()) ? style::font(14.f) : l.getFont();
 }
 juce::Font SkulpitEditor::Look::getComboBoxFont(juce::ComboBox&) { return style::font(14.f); }
+juce::Font SkulpitEditor::Look::getTextButtonFont(juce::TextButton&, int) { return style::font(14.f); }
 juce::Font SkulpitEditor::Look::getPopupMenuFont() { return style::font(15.f); }
 
 void SkulpitEditor::Look::drawRotarySlider(juce::Graphics& g, int x, int y, int w, int h, float pos, float from, float to,
@@ -113,7 +116,7 @@ SkulpitEditor::Control& SkulpitEditor::toggle(const char* id, const char* help) 
   return c;
 }
 
-SkulpitEditor::SkulpitEditor(SkulpitProcessor& p) : AudioProcessorEditor(p), proc_(p) {
+SkulpitEditor::SkulpitEditor(SkulpitProcessor& p) : AudioProcessorEditor(p), proc_(p), strip_(p.cache()) {
   setLookAndFeel(&look_);
   octave_ = &knob(ids::octave, "合わせる高さ全体を、オクターブ単位でずらします。");
   retune_ = &knob(ids::retune, "高さが次の音へ移る速さです。0 にすると、一瞬で切り替わります。");
@@ -140,6 +143,19 @@ SkulpitEditor::SkulpitEditor(SkulpitProcessor& p) : AudioProcessorEditor(p), pro
 
   latency_ = &combo(ids::latencyMode, "操作してから音に出るまでの時間です。編集中は短く、仕上げと書き出しは「高品質」がおすすめです。");
 
+  cacheMode_ = &combo(ids::cacheMode, "「録音する」で再生すると、高品質の音を裏で作ってためます。「キャッシュを再生」で、それを遅れなしで鳴らします。");
+  cacheGap_ = &combo(ids::cacheGap, "キャッシュがない所や、元の音が変わった所で鳴らす音です。");
+  strip_.setTooltip(u8("緑＝使える、青＝作っている途中、赤＝元の音かノートが変わった、暗い色＝録音していない"));
+  addAndMakeVisible(strip_);
+  clear_.setButtonText(u8("全部消す"));
+  clear_.setTooltip(u8("ためた録音とキャッシュを全部消します。元の素材や MIDI は消えません。"));
+  clear_.onClick = [this] { proc_.clearCache(); };
+  addAndMakeVisible(clear_);
+  cacheText_.setFont(style::font(13.f));
+  cacheText_.setColour(juce::Label::textColourId, style::dim);
+  cacheText_.setMinimumHorizontalScale(0.8f);
+  addAndMakeVisible(cacheText_);
+
   title_.setText("Skulpit", juce::dontSendNotification);
   title_.setFont(style::font(22.f, true));
   addAndMakeVisible(title_);
@@ -147,7 +163,7 @@ SkulpitEditor::SkulpitEditor(SkulpitProcessor& p) : AudioProcessorEditor(p), pro
   warning_.setColour(juce::Label::textColourId, style::warn);
   addChildComponent(warning_);
   addAndMakeVisible(graph_);
-  setSize(720, 620);
+  setSize(720, 704);
   timerCallback();
   startTimerHz(30);
 }
@@ -158,8 +174,16 @@ void SkulpitEditor::timerCallback() {
   graph_.setSampleRate(proc_.getSampleRate() > 0 ? proc_.getSampleRate() : 48000.0);
   skulpit::HistoryPoint buf[512];
   for (int n; (n = proc_.history().pop(buf, 512)) > 0;) graph_.add(buf, n);
-  // 反応の速さによって、使えない動かし方がある
-  const auto profile = skulpit::profileFor(readLatencyMode(proc_.state));
+  const auto cacheMode = readCacheMode(proc_.state);
+  const bool playing = cacheMode == CacheMode::Play;
+  cacheText_.setText(proc_.positionMissing() && cacheMode != CacheMode::Off ? u8("DAW から曲の位置が届かないため、使えません") : strip_.summary(),
+                     juce::dontSendNotification);
+  strip_.repaint();
+  latency_->part->setEnabled(!playing);  // キャッシュの再生中は、決まった速さになる
+  cacheGap_->part->setEnabled(playing);
+
+  // 反応の速さによって、使えない動かし方がある。キャッシュは、いつも高品質で作るので全部使える
+  const auto profile = skulpit::profileFor(playing ? skulpit::LatencyMode::Quality : readLatencyMode(proc_.state));
   auto* modes = static_cast<juce::ComboBox*>(mode_->part.get());
   modes->setItemEnabled(1, profile.stretch);
   modes->setItemEnabled(3, profile.world);
@@ -200,6 +224,13 @@ void SkulpitEditor::resized() {
   area.removeFromTop(8);
 
   panels_.clear();
+  auto band = area.removeFromTop(76);
+  area.removeFromTop(8);
+  panels_.push_back({{}, band});
+  band = band.reduced(8, 6);
+  strip_.setBounds(band.removeFromBottom(16));
+  band.removeFromBottom(4);
+  clear_.setBounds(band.removeFromRight(76).withSizeKeepingCentre(76, 24));
   auto panel = [&](const char* name, juce::Rectangle<int> r) {
     panels_.push_back({u8(name), r});
     return r.reduced(8, 6).withTrimmedTop(20);
@@ -213,6 +244,9 @@ void SkulpitEditor::resized() {
     c.name.setBounds(r.removeFromTop(18));
     c.part->setBounds(r.removeFromTop(26).reduced(2, 0));
   };
+  placeCombo(*cacheMode_, band.removeFromLeft(158));
+  placeCombo(*cacheGap_, band.removeFromLeft(158));
+  cacheText_.setBounds(band.withTrimmedLeft(6).withTrimmedTop(16));
   constexpr int gap = 8;
   auto lower = area.removeFromBottom(132);
   area.removeFromBottom(gap);

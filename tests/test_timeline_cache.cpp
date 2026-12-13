@@ -163,13 +163,15 @@ TEST_CASE("cache_record_again_fixes_changed_part") {
   }
   INFO("level " << 10 * std::log10(soft / loud));
   CHECK(std::abs(10 * std::log10(soft / loud) + 6.0) < 1.5);
+  double at = 0;
   float step = 0, normal = 0;  // 作り直した所とのつなぎ目で、プチッと鳴らない
   for (size_t i = 1; i < o.y.size(); ++i) {
     const float d = std::abs(o.y[i] - o.y[i - 1]);
     if (i > 48000 && i < 96000) normal = std::max(normal, d);
+    if (d > step) at = static_cast<double>(i) / kSr;
     step = std::max(step, d);
   }
-  INFO("step " << step << " normal " << normal);
+  INFO("at " << at << " step " << step << " normal " << normal);
   CHECK(step <= 1.4f * normal);
 }
 
@@ -235,6 +237,8 @@ TEST_CASE("cache_remakes_after_knob_change") {
 TEST_CASE("cache_gaps_loops_and_clear") {
   Rig r;
   const auto x = song(10.0);
+  r.notes.clear();  // ノートは使わず、音階に合わせる
+  r.p.noMidiMode = NoMidiMode::Scale;
   r.play(x, true, 48000, 3 * 48000);
   r.play(x, true, 6 * 48000, 8 * 48000 + 100);
   r.finish();

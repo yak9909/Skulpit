@@ -4,6 +4,7 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
+#include "CacheStrip.h"
 #include "PitchGraph.h"
 #include "PluginProcessor.h"
 
@@ -20,6 +21,7 @@ private:
     Look();
     juce::Font getLabelFont(juce::Label&) override;
     juce::Font getComboBoxFont(juce::ComboBox&) override;
+    juce::Font getTextButtonFont(juce::TextButton&, int) override;
     juce::Font getPopupMenuFont() override;
     void drawRotarySlider(juce::Graphics&, int x, int y, int w, int h, float pos, float from, float to, juce::Slider&) override;
     void drawToggleButton(juce::Graphics&, juce::ToggleButton&, bool over, bool down) override;
@@ -42,10 +44,13 @@ private:
   Look look_;
   juce::TooltipWindow tips_{this, 400};
   PitchGraph graph_;
+  CacheStrip strip_;
+  juce::TextButton clear_;
+  juce::Label cacheText_;
   std::vector<std::unique_ptr<Control>> controls_;
   Control *octave_, *retune_, *inflection_, *bend_, *noMidi_, *root_, *scale_, *mode_, *follow_, *shift_, *strength_, *voice_, *rest_,
       *limiter_, *bypass_, *latency_, *overlap_, *vibrato_, *vibratoRate_, *vibratoDelay_, *scoop_,
-      *scoopTime_, *sibilance_;
+      *scoopTime_, *sibilance_, *cacheMode_, *cacheGap_;
   juce::Label title_, warning_;
   struct Panel { juce::String name; juce::Rectangle<int> area; };
   std::vector<Panel> panels_;

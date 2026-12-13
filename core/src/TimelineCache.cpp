@@ -349,10 +349,11 @@ void TimelineCache::read(float* const* out, int64_t position, int n, bool* ok) c
     const Page* p = page(index);
     const bool good = usable(index, p), any = p && p->made.load(std::memory_order_acquire);
     const Segment* s = p ? &p->segs[static_cast<size_t>(offset / kSeg)] : nullptr;
-    // 別々に作ったページとのつなぎ目は、次のページの直前の音へ移りながらつなぐ
-    constexpr int kJoin = kSeg * 4;
+    // 別々に作ったページとのつなぎ目は、片方の余分に作った音を使って、重ねながら移る
     const Page* q = good ? page(index + 1) : nullptr;
     const bool join = q && q->job != p->job && q->hasLead && usable(index + 1, q);
+    const Page* before = good ? page(index - 1) : nullptr;
+    const bool follow = before && before->job != p->job && !p->hasLead && before->hasTail && usable(index - 1, before);
     for (int i = 0; i < len; ++i) {
       const int o = offset + i, b = o % kSeg;
       ok[at + i] = good && b >= s->from && b < s->to;
@@ -363,6 +364,7 @@ void TimelineCache::read(float* const* out, int64_t position, int n, bool* ok) c
           const int d = o - (kPage - kJoin);
           v += (static_cast<float>(d) + 0.5f) / kJoin * (q->lead[ch][static_cast<size_t>(d)] - v);
         }
+        if (follow && o < kJoin) v += (1.f - (static_cast<float>(o) + 0.5f) / kJoin) * (before->tail[ch][static_cast<size_t>(o)] - v);
         out[c][at + i] = v;
       }
     }
@@ -448,8 +450,8 @@ bool TimelineCache::render(int64_t from, int count) {
   const int64_t begin = std::max<int64_t>(0, from - kWarmPages) * kPage, target = from * kPage, end = (from + count) * kPage;
   const int latency = e.latencySamples();
   std::array<std::array<float, kSeg>, 2> block{};
-  std::array<std::array<float, kSeg * 4>, 2> lead{};
-  const int64_t leadSize = static_cast<int64_t>(lead[0].size());
+  std::array<std::array<float, kJoin>, 2> lead{};
+  Page* const final = page(from + count - 1);
   Mask held{};
   int16_t bend = 0;
   auto send = [&](int at, NoteEvent n) {
@@ -462,7 +464,7 @@ bool TimelineCache::render(int64_t from, int count) {
     }
   };
   bool started = false;
-  for (int64_t pos = begin; pos < end + latency; pos += kSeg) {
+  for (int64_t pos = begin; pos < end + kJoin + latency; pos += kSeg) {
     if (quit_ || paramsRevision_ != params) return false;
     const Page* p = page(pos / kPage);
     const size_t offset = static_cast<size_t>(pos % kPage);
@@ -489,9 +491,13 @@ bool TimelineCache::render(int64_t from, int count) {
 
     for (int i = 0; i < kSeg; ++i) {
       const int64_t t = pos + i - latency;
-      if (t < target - leadSize || t >= end || t < begin) continue;
+      if (t < target - kJoin || t >= end + kJoin || t < begin) continue;
+      if (t >= end) {
+        for (size_t c = 0; c < static_cast<size_t>(channels_); ++c) final->tail[c][static_cast<size_t>(t - end)] = block[c][static_cast<size_t>(i)];
+        continue;
+      }
       if (t < target) {
-        for (size_t c = 0; c < static_cast<size_t>(channels_); ++c) lead[c][static_cast<size_t>(t - target + leadSize)] = block[c][static_cast<size_t>(i)];
+        for (size_t c = 0; c < static_cast<size_t>(channels_); ++c) lead[c][static_cast<size_t>(t - target + kJoin)] = block[c][static_cast<size_t>(i)];
         continue;
       }
       Page* q = page(t / kPage);
@@ -505,11 +511,13 @@ bool TimelineCache::render(int64_t from, int count) {
       }
       for (size_t c = 0; c < static_cast<size_t>(channels_); ++c) q->out[c][o] = block[c][static_cast<size_t>(i)];
       if (o == kPage - 1) {
+        q->hasTail = q == final;
         q->made.store(true, std::memory_order_release);
-        q->key.store(keys[static_cast<size_t>(t / kPage - from)], std::memory_order_release);
+        if (q != final) q->key.store(keys[static_cast<size_t>(t / kPage - from)], std::memory_order_release);
       }
     }
   }
+  final->key.store(keys.back(), std::memory_order_release);  // 直後の音までそろってから、使えるようにする
   return true;
 }
 

@@ -43,12 +43,24 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
       juce::ParameterID{ids::latencyMode, 1}, u8("反応の速さ"),
       juce::StringArray{u8("高品質（約 0.9 秒）"), u8("低遅延（約 0.3 秒）"), u8("リアルタイム（約 0.04 秒）")}, 0,
       juce::AudioParameterChoiceAttributes().withAutomatable(false)));
+  // キャッシュ。再生に切り替えると遅れが変わるので、これもオートメーションはできない
+  auto fixed = [&](const char* id, const char* name, juce::StringArray items) {
+    l.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{id, 1}, u8(name), items, 0,
+                                                       juce::AudioParameterChoiceAttributes().withAutomatable(false)));
+  };
+  fixed(ids::cacheMode, "キャッシュ", {u8("使わない"), u8("録音する"), u8("キャッシュを再生")});
+  fixed(ids::cacheGap, "キャッシュがない所", {u8("リアルタイムの音"), u8("無音")});
   return l;
 }
 
 skulpit::LatencyMode readLatencyMode(const juce::AudioProcessorValueTreeState& s) {
   return static_cast<skulpit::LatencyMode>(juce::jlimit(0, 2, juce::roundToInt(s.getRawParameterValue(ids::latencyMode)->load())));
 }
+
+CacheMode readCacheMode(const juce::AudioProcessorValueTreeState& s) {
+  return static_cast<CacheMode>(juce::jlimit(0, 2, juce::roundToInt(s.getRawParameterValue(ids::cacheMode)->load())));
+}
+bool readGapSilent(const juce::AudioProcessorValueTreeState& s) { return s.getRawParameterValue(ids::cacheGap)->load() > 0.5f; }
 
 skulpit::Params readParams(const juce::AudioProcessorValueTreeState& s) {
   auto v = [&](const char* id) { return s.getRawParameterValue(id)->load(std::memory_order_relaxed); };
