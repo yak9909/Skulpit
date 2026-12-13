@@ -73,7 +73,7 @@ SkulpitEditor::Control& SkulpitEditor::make(const char* id, bool named) {
     c.name.setFont(style::font(13.f));
     c.name.setColour(juce::Label::textColourId, style::dim);
     c.name.setJustificationType(juce::Justification::centred);
-    c.name.setMinimumHorizontalScale(0.8f);
+    c.name.setMinimumHorizontalScale(0.6f);
     addAndMakeVisible(c.name);
   }
   return c;
@@ -176,7 +176,7 @@ void SkulpitEditor::timerCallback() {
   const auto cacheMode = readCacheMode(proc_.state);
   const bool playing = cacheMode == CacheMode::Play;
   // 帯と説明は 1 秒に 10 回で足りる
-  if (++tick_ % 3 == 0) {
+  if (tick_++ % 3 == 0) {
     cacheText_.setText(proc_.positionMissing() && cacheMode != CacheMode::Off ? u8("DAW から曲の位置が届かないため、使えません") : strip_.summary(),
                        juce::dontSendNotification);
     strip_.repaint();
