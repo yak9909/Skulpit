@@ -112,6 +112,17 @@ TEST_CASE("chord_changes_do_not_click") {
   for (size_t at : {48000, 60000, 84000}) { INFO("at " << at << " step " << step(at - 1500, at + 1500) << " calm " << calm); CHECK(step(at - 1500, at + 1500) <= 1.25f * calm); }
 }
 
+TEST_CASE("chord_plays_every_note_in_world") {
+  // WORLD の和音（声どうしで測定を使い回す）でも、全部の音が鳴る
+  Params p;
+  p.shiftMode = ShiftMode::World;
+  const auto y = render(testsig::vowel(48000, 150, 1.5), {{0, {Type::On, 57}}, {0, {Type::On, 64}}, {0, {Type::On, 69}}}, p);
+  for (int note : {57, 64, 69}) {
+    INFO("note " << note << " " << strength(y, 1.0, note) << " vs 60.5: " << strength(y, 1.0, 60.5));
+    CHECK(strength(y, 1.0, note) > strength(y, 1.0, 60.5) + 15);
+  }
+}
+
 TEST_CASE("chord_sixteen_voices") {
   // 16 音を同時に鳴らせる
   std::vector<Ev> evs;

@@ -1,6 +1,7 @@
 #pragma once
 #include <complex>
 #include <cstdint>
+#include <array>
 #include <memory>
 #include <vector>
 
@@ -28,12 +29,21 @@ public:
   void process(const float* const* in, float* const* out, const ShiftControl& control);
   int latencySamples() const { return latency_; }
   static int minLatency(double sr);
+  // 和音の、先に処理するほかの声。同じ時刻・同じ高さ・同じフォルマントで測るときは、その結果を写して使う
+  // （同じ音を何度も測らないため）。どの声も同じ回数だけ process を呼ぶこと
+  void setDonors(const WorldShifter* const* donors, int count);
 
 private:
   using Cplx = std::complex<float>;
   struct Hop { float f0 = 0.f, ratio = 1.f, stretch = 1.f; bool voiced = false; };
   struct Frame {
     bool valid = false;
+    bool envSame = false;      // L/R の輪郭が同じ（同じ音が両方に入っている）。合成は 1 回で済む
+    // 測った条件（ほかの声が写して使えるか決めるため）
+    int64_t index = -1;
+    bool keyed = false, keyReuse = false;
+    float keyF0 = 0.f, keyStretch = 0.f;
+    const Frame* donor = nullptr;  // 写すもと（ほかの声のフレーム）
     // 振幅の対数の、最小位相になるよう折り返したケプストラム。足し算が、音では掛け合わせになる
     std::vector<std::vector<float>> env;   // チャンネルごとの音色の輪郭
     std::vector<float> periodic, noise;    // 周期的な成分と、ざらつき（雑音）の割合
@@ -53,8 +63,10 @@ private:
   void aperiodicity(double f0, float stretch, Frame& out);    // D4C の後半
   void foldedCepstrum(const std::vector<float>& logAmp, std::vector<float>& out);
   // 2 つのケプストラムを混ぜて、最小位相のスペクトルの実部 re と虚部 im にする。turn は位相の傾き（時刻のずらし）
-  void minimumPhase(const std::vector<float>& a, const std::vector<float>& b, float mix, float turn, float gain,
-                    std::vector<float>& re, std::vector<float>& im);
+  // 2 組のケプストラムの和（a1+a2 と b1+b2）を混ぜて、最小位相のスペクトルにする。和は音では掛け合わせ
+  void minimumPhase(const std::vector<float>& a1, const std::vector<float>& a2, const std::vector<float>& b1,
+                    const std::vector<float>& b2, float mix, float turn, float gain, std::vector<float>& re, std::vector<float>& im);
+  bool sameChannels(double centre, double f0) const;  // 輪郭を測る窓の中で、L と R が同じか
   void addPulse(double t, double period);
   float randn();
 
@@ -68,12 +80,14 @@ private:
   std::vector<Hop> hops_;
   std::vector<Frame> frames_;
   // 作業用
-  std::vector<float> buf_, win_, pow_, tmp_, centroid_, delay_, nuttall_, guard_, logSpec_, logNoise_, noise_, dcRemover_;
+  std::vector<float> buf_, win_, pow_, tmp_, centroid_, delay_, nuttall_, guard_, logSpec_, logNoise_, noise_, dcRemover_, pulse_;
   std::vector<float> re_, im_, srcRe_, srcIm_, noiseRe_, noiseIm_;
   std::vector<double> cum_, coarse_;
   std::vector<Cplx> spec_, spec2_, noiseSpec_;
   uint32_t rng_[4]{};
   int64_t hopCount_ = 0, nextFrame_ = 0;
+  std::array<const WorldShifter*, kVoices> donors_{};
+  int donorCount_ = 0;
   int stage_ = 0;  // nextFrame_ の測定の段階（0 = 輪郭、1 = 群遅延、2 = ざらつき）
   double next_ = 0.0;
 };

@@ -7,6 +7,23 @@
 namespace skulpit {
 
 namespace {
+// 0.5 + 0.5 cos(π x)（-1 ≤ x ≤ 1）。粒の窓を毎回 cos で計算すると重いので、表から読む
+constexpr int kHannTable = 4096;
+const std::array<float, kHannTable + 2>& hannTable() {
+  static const auto table = [] {
+    std::array<float, kHannTable + 2> t{};
+    for (int i = 0; i < kHannTable + 2; ++i) t[static_cast<size_t>(i)] = static_cast<float>(0.5 + 0.5 * std::cos(std::numbers::pi * i / kHannTable));
+    return t;
+  }();
+  return table;
+}
+float hann(double x) {
+  const double p = std::min(std::abs(x), 1.0) * kHannTable;
+  const int i = static_cast<int>(p);
+  const float f = static_cast<float>(p - i);
+  const auto& t = hannTable();
+  return t[static_cast<size_t>(i)] + f * (t[static_cast<size_t>(i) + 1] - t[static_cast<size_t>(i)]);
+}
 constexpr double kAnchorSec = 0.10;   // 区間の頭で、最初の印を決めるまでに待つ長さの標準（最大）
 constexpr double kExtendSec = 0.015;  // 声の端の外まで並べ続ける長さ（切り替えの間に音が欠けないように）
 constexpr double kSearch = 0.12;      // 次の印を探す幅（周期に対する割合）
@@ -65,6 +82,9 @@ const PsolaShifter::Hop& PsolaShifter::inside(int64_t seg, double t) {
 double PsolaShifter::period(int64_t seg, double t) { return sr_ / std::clamp(inside(seg, t).f0, kMinHz, kMaxHz); }
 
 double PsolaShifter::follow(double from, double step) {
+  if (memo_)
+    for (const Memo::Entry& e : memo_->entries)
+      if (e.hop == hopCount_ && e.from == from && e.step == step) return e.result;
   const double P = std::abs(step);
   const int range = std::max(2, static_cast<int>(kSearch * P)), half = static_cast<int>(0.5 * P);
   const int64_t a = std::llround(from), b = std::llround(from + step);
@@ -88,7 +108,12 @@ double PsolaShifter::follow(double from, double step) {
     if (std::abs(den) > 1e-12) off = std::clamp(0.5 * (left - right) / den, -0.5, 0.5);
   }
   // from の端数を保つ（丸めの誤差がたまらないように）
-  return from + static_cast<double>(b - a) + at + off;
+  const double result = from + static_cast<double>(b - a) + at + off;
+  if (memo_) {
+    memo_->entries[memo_->next] = {hopCount_, from, step, result};
+    memo_->next = (memo_->next + 1) % memo_->entries.size();
+  }
+  return result;
 }
 
 // 区間の頭で、声が最も強い山を最初の印にし、そこから区間の頭まで戻りながら印を付ける
@@ -161,7 +186,7 @@ void PsolaShifter::addGrain(double at, double source, double radius, double stre
   const int64_t ready = hopCount_ * kHop - latency_;  // これより前はもう出力した
   for (int64_t n = std::max(a, ready - kHop); n <= b; ++n) {
     const double u = (static_cast<double>(n) - at) * stretch, t = source + u;
-    const float w = gain * static_cast<float>(0.5 + 0.5 * std::cos(std::numbers::pi * u / radius));
+    const float w = gain * hann(u / radius);
     const int64_t i = static_cast<int64_t>(std::floor(t));
     const float f = static_cast<float>(t - static_cast<double>(i));
     for (int c = 0; c < channels_; ++c) {

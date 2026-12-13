@@ -133,3 +133,34 @@ TEST_CASE("world_survives_odd_input") {
     CHECK(peak < 30.f);  // 高さがでたらめな雑音の作り直し。本体では元の音の +6 dB までに抑える
   }
 }
+
+TEST_CASE("world_stereo_same_as_mono_and_shared_voices") {
+  // L/R が同じ音なら、ステレオで作っても 1 チャンネルで作ったのと同じ。
+  // 同じ条件の 2 つ目の声は、1 つ目の測定を使い回しても、単独で作ったのと同じ
+  const auto x = testsig::vowel(48000, 150, 1.0);
+  const auto mono = run(x, [](double) { return 150.0; }, [](double) { return 1.26; }, 0.f);
+  WorldShifter a, b;
+  a.prepare(48000, 2, kLat);
+  b.prepare(48000, 2, kLat);
+  const WorldShifter* donors[1] = {&a};
+  b.setDonors(donors, 1);
+  std::vector<float> in = x;
+  in.resize((x.size() + kLat) / kHop * kHop + kHop, 0.f);
+  std::vector<float> l(in.size()), r(in.size()), l2(in.size()), r2(in.size());
+  for (size_t i = 0; i + kHop <= in.size(); i += kHop) {
+    const float f = i < x.size() ? 150.f : 0.f;
+    const float* ip[2] = {in.data() + i, in.data() + i};
+    float* op[2] = {l.data() + i, r.data() + i};
+    float* op2[2] = {l2.data() + i, r2.data() + i};
+    a.process(ip, op, {1.26f, f, f > 0.f, 0.f, 0.f});
+    b.process(ip, op2, {1.26f, f, f > 0.f, 0.f, 0.f});
+  }
+  double worst = 0;
+  for (size_t i = 0; i < mono.size(); ++i) {
+    worst = std::max<double>(worst, std::abs(l[i + kLat] - mono[i]));
+    worst = std::max<double>(worst, std::abs(r[i + kLat] - mono[i]));
+    worst = std::max<double>(worst, std::abs(l2[i + kLat] - mono[i]));
+  }
+  INFO("worst " << worst);
+  CHECK(worst < 1e-4);
+}

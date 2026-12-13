@@ -75,8 +75,18 @@ void Engine::prepare(double sr, int maxBlock, int numChannels, const std::filesy
     shiftLatency_ = std::max(shiftLatency_, stretch_.latencySamples());
   }
   if (profile_.world) shiftLatency_ = std::max(shiftLatency_, WorldShifter::minLatency(sr));
-  for (auto& s : psola_) s.prepare(sr, numCh_, shiftLatency_, profile_.anchorSec);
-  if (profile_.world) for (auto& s : world_) s.prepare(sr, numCh_, shiftLatency_);
+  for (auto& s : psola_) {
+    s.prepare(sr, numCh_, shiftLatency_, profile_.anchorSec);
+    s.setMemo(&psolaMemo_);
+  }
+  if (profile_.world) {
+    std::array<const WorldShifter*, kVoices> earlier{};
+    for (size_t v = 0; v < world_.size(); ++v) {
+      world_[v].prepare(sr, numCh_, shiftLatency_);
+      world_[v].setDonors(earlier.data(), static_cast<int>(v));  // 先に処理する声の測定を使い回す
+      earlier[v] = &world_[v];
+    }
+  }
   shiftLatency_ = psola_[0].latencySamples();
   for (auto& b : voiceOut_) b.assign(kHop, 0.f);
   // シフトには、F0 が分かっている時刻の音を、その時刻の比率と一緒に入れる
@@ -285,8 +295,12 @@ void Engine::resetShifter(ShiftMode mode) {
     case ShiftMode::Stretch:
       stretch_.reset();
       for (size_t v = 1; v < psola_.size(); ++v) psola_[v].reset();
+      psolaMemo_.clear();
       break;
-    case ShiftMode::Psola: for (auto& s : psola_) s.reset(); break;
+    case ShiftMode::Psola:
+      for (auto& s : psola_) s.reset();
+      psolaMemo_.clear();
+      break;
     case ShiftMode::World: for (auto& s : world_) s.reset(); break;
   }
 }

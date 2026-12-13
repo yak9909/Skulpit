@@ -54,13 +54,17 @@ void WorldShifter::prepare(double sr, int numChannels, int latency) {
   mid_.assign(ring, 0.f);
   hops_.assign(kHops, Hop{});
   const size_t half = static_cast<size_t>(n_ / 2 + 1), halfD = static_cast<size_t>(nd_ / 2 + 1), big = static_cast<size_t>(std::max(n_, nd_));
-  frames_.assign(kFrames, Frame{false, std::vector<std::vector<float>>(channels_, std::vector<float>(half, 0.f)),
-                                std::vector<float>(half, 0.f), std::vector<float>(half, 0.f)});
+  Frame blank;
+  blank.env.assign(static_cast<size_t>(channels_), std::vector<float>(half, 0.f));
+  blank.periodic.assign(half, 0.f);
+  blank.noise.assign(half, 0.f);
+  frames_.assign(kFrames, blank);
   for (auto* v : {&buf_, &win_, &pow_, &tmp_}) v->assign(big + 8, 0.f);
   centroid_.assign(halfD, 0.f);
   delay_.assign(halfD, 0.f);
   for (auto* v : {&logSpec_, &logNoise_, &re_, &im_, &srcRe_, &srcIm_, &noiseRe_, &noiseIm_}) v->assign(half, 0.f);
   noise_.assign(n_, 0.f);
+  pulse_.assign(n_, 0.f);
   cum_.assign(2 * big, 0.0);
   spec_.assign(big / 2 + 1, Cplx{});
   spec2_ = noiseSpec_ = spec_;
@@ -87,7 +91,11 @@ void WorldShifter::reset() {
   for (auto* v : {&in_, &out_}) for (auto& c : *v) std::fill(c.begin(), c.end(), 0.f);
   std::fill(mid_.begin(), mid_.end(), 0.f);
   std::fill(hops_.begin(), hops_.end(), Hop{});
-  for (auto& f : frames_) f.valid = false;
+  for (auto& f : frames_) {
+    f.valid = f.keyed = false;
+    f.index = -1;
+    f.donor = nullptr;
+  }
   rng_[0] = 123456789; rng_[1] = 362436069; rng_[2] = 521288629; rng_[3] = 88675123;
   hopCount_ = nextFrame_ = 0;
   stage_ = 0;
@@ -276,10 +284,14 @@ void WorldShifter::aperiodicity(double f0, float stretch, Frame& out) {
   foldedCepstrum(logNoise_, out.noise);
 }
 
-void WorldShifter::minimumPhase(const std::vector<float>& a, const std::vector<float>& b, float mix, float turn, float gain,
-                                std::vector<float>& re, std::vector<float>& im) {
+void WorldShifter::minimumPhase(const std::vector<float>& a1, const std::vector<float>& a2, const std::vector<float>& b1,
+                                const std::vector<float>& b2, float mix, float turn, float gain, std::vector<float>& re,
+                                std::vector<float>& im) {
   const int h = n_ / 2;
-  for (int i = 0; i <= h; ++i) buf_[i] = a[i] + mix * (b[i] - a[i]);
+  for (int i = 0; i <= h; ++i) {
+    const float a = a1[i] + a2[i];
+    buf_[i] = a + mix * (b1[i] + b2[i] - a);
+  }
   std::fill(buf_.begin() + h + 1, buf_.begin() + n_, 0.f);
   fft_->forward(buf_.data(), spec_.data());
   const float* s = reinterpret_cast<const float*>(spec_.data());
@@ -310,29 +322,42 @@ void WorldShifter::addPulse(double t, double period) {
   std::fill(noise_.begin() + noiseLen, noise_.end(), 0.f);
   fft_->forward(noise_.data(), noiseSpec_.data());
 
-  // 音源（パルスと雑音。L/R 共通）
-  minimumPhase(a->periodic, b->periodic, mix, turn, std::sqrt(static_cast<float>(period)), srcRe_, srcIm_);
-  minimumPhase(a->noise, b->noise, mix, 0.f, 1.f, noiseRe_, noiseIm_);
-  const float pulseDc = srcRe_[0];
+  // 輪郭×パルスと、輪郭×雑音の割合を、それぞれ 1 回の変換で作る（ケプストラムの和は、音では掛け合わせ）。
+  // L/R の輪郭が同じなら 1 回だけ作って両方に足す
   const float* ns = reinterpret_cast<const float*>(noiseSpec_.data());
-  for (int i = 0; i <= half; ++i) {
-    srcRe_[i] += noiseRe_[i] * ns[2 * i] - noiseIm_[i] * ns[2 * i + 1];
-    srcIm_[i] += noiseRe_[i] * ns[2 * i + 1] + noiseIm_[i] * ns[2 * i];
-  }
   const int64_t at = static_cast<int64_t>(start);
-  for (int c = 0; c < channels_; ++c) {
-    minimumPhase(a->env[c], b->env[c], mix, 0.f, 1.f, re_, im_);
-    const float dc = pulseDc * re_[0];
+  const int made = a->envSame && b->envSame ? 1 : channels_;
+  for (int c = 0; c < made; ++c) {
+    minimumPhase(a->env[c], a->periodic, b->env[c], b->periodic, mix, turn, std::sqrt(static_cast<float>(period)), srcRe_, srcIm_);
+    minimumPhase(a->env[c], a->noise, b->env[c], b->noise, mix, 0.f, 1.f, noiseRe_, noiseIm_);
+    const float dc = srcRe_[0];
     float* s = reinterpret_cast<float*>(spec_.data());
     for (int i = 0; i <= half; ++i) {
-      s[2 * i] = re_[i] * srcRe_[i] - im_[i] * srcIm_[i];
-      s[2 * i + 1] = re_[i] * srcIm_[i] + im_[i] * srcRe_[i];
+      s[2 * i] = srcRe_[i] + noiseRe_[i] * ns[2 * i] - noiseIm_[i] * ns[2 * i + 1];
+      s[2 * i + 1] = srcIm_[i] + noiseRe_[i] * ns[2 * i + 1] + noiseIm_[i] * ns[2 * i];
     }
     fft_->inverse(spec_.data(), buf_.data());
     // パルスの直流は、長くなだらかな窓で打ち消す
-    auto& y = out_[c];
-    for (int j = -half; j < half; ++j) y[static_cast<size_t>(at + j) & mask_] += buf_[j >= 0 ? j : j + n_] - dc * dcRemover_[j + half];
+    for (int j = -half; j < half; ++j) pulse_[static_cast<size_t>(j + half)] = buf_[j >= 0 ? j : j + n_] - dc * dcRemover_[j + half];
+    for (int to = c; to < (made == 1 ? channels_ : c + 1); ++to) {
+      auto& y = out_[to];
+      for (int j = -half; j < half; ++j) y[static_cast<size_t>(at + j) & mask_] += pulse_[static_cast<size_t>(j + half)];
+    }
   }
+}
+
+bool WorldShifter::sameChannels(double centre, double f0) const {
+  if (channels_ < 2) return true;
+  const int half = static_cast<int>(std::lround(3.0 * sr_ / std::max(f0, kEnvFloorHz) / 2.0)) + 2;
+  const int64_t origin = std::llround(centre);
+  for (int64_t i = origin - half; i <= origin + half; ++i)
+    if (in_[0][static_cast<size_t>(i) & mask_] != in_[1][static_cast<size_t>(i) & mask_]) return false;
+  return true;
+}
+
+void WorldShifter::setDonors(const WorldShifter* const* donors, int count) {
+  donorCount_ = std::clamp(count, 0, static_cast<int>(donors_.size()));
+  for (int i = 0; i < donorCount_; ++i) donors_[static_cast<size_t>(i)] = donors[i];
 }
 
 void WorldShifter::process(const float* const* in, float* const* out, const ShiftControl& k) {
@@ -362,10 +387,37 @@ void WorldShifter::process(const float* const* in, float* const* out, const Shif
     const Frame* last = nextFrame_ % 2 ? &frame(nextFrame_ - 1) : nullptr;
     const bool reuse = last && last->valid;
     if (stage_ == 0) {
-      f.valid = false;
-      if (v) for (int c = 0; c < channels_; ++c) envelope(in_[c], t, v->f0, v->stretch, f.env[c]);
+      f.valid = f.envSame = f.keyed = false;
+      f.donor = nullptr;
+      f.index = nextFrame_;
+      if (v) {
+        f.keyed = true;
+        f.keyF0 = v->f0;
+        f.keyStretch = v->stretch;
+        f.keyReuse = reuse;
+        // 先に処理した声が同じ条件で測っていれば、その結果を使う
+        for (int d = 0; d < donorCount_ && !f.donor; ++d) {
+          const WorldShifter& o = *donors_[static_cast<size_t>(d)];
+          const Frame& g = o.frames_[static_cast<size_t>(nextFrame_ & (kFrames - 1))];
+          if (o.hopCount_ == hopCount_ && g.index == nextFrame_ && g.keyed && g.keyF0 == f.keyF0 && g.keyStretch == f.keyStretch &&
+              g.keyReuse == reuse)
+            f.donor = &g;
+        }
+        if (!f.donor) {
+          f.envSame = sameChannels(t, v->f0);
+          for (int c = 0; c < (f.envSame ? 1 : channels_); ++c) envelope(in_[c], t, v->f0, v->stretch, f.env[c]);
+          if (f.envSame) for (int c = 1; c < channels_; ++c) f.env[c] = f.env[0];
+        }
+      }
     } else if (stage_ == 1) {
-      if (v && !reuse) groupDelay(t, v->f0);
+      if (v && !reuse && !f.donor) groupDelay(t, v->f0);
+    } else if (f.donor) {
+      const Frame& g = *f.donor;
+      for (int c = 0; c < channels_; ++c) std::copy(g.env[c].begin(), g.env[c].end(), f.env[c].begin());
+      std::copy(g.periodic.begin(), g.periodic.end(), f.periodic.begin());
+      std::copy(g.noise.begin(), g.noise.end(), f.noise.begin());
+      f.envSame = g.envSame;
+      f.valid = g.valid;
     } else if (v) {
       if (reuse) {
         std::copy(last->periodic.begin(), last->periodic.end(), f.periodic.begin());

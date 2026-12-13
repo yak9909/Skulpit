@@ -14,6 +14,15 @@ namespace skulpit {
 class PsolaShifter {
 public:
   static constexpr float kMinHz = 60.f, kMaxHz = 1000.f;
+  // 和音の声どうしで、周期の位置を探した結果を共有する（同じ音・同じ時刻なら結果も同じ）。
+  // 共有する声は、一緒に reset し、同じ回数だけ process を呼ぶこと。reset のときに clear する
+  struct Memo {
+    struct Entry { int64_t hop = -1; double from = 0, step = 0, result = 0; };
+    std::array<Entry, 64> entries{};
+    size_t next = 0;
+    void clear() { entries.fill({}); next = 0; }
+  };
+  void setMemo(Memo* m) { memo_ = m; }
 
   // latency：出力の遅れ（サンプル）。minLatency(sr) 以上なら、どんな声でも先の音が足りる。
   // それより短いと、低い声や声の頭では、少し前の周期の音を使い回す。
@@ -42,6 +51,7 @@ private:
   void synthesize();
   void addGrain(double at, double source, double radius, double stretch, float gain);
 
+  Memo* memo_ = nullptr;
   double sr_ = 48000, anchorSec_ = 0.10;
   int channels_ = 1, latency_ = 0, guard_ = 0;
   size_t mask_ = 0;

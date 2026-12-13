@@ -108,6 +108,7 @@ private:
   TargetPitch target_;
   StretchShifter stretch_;
   std::array<PsolaShifter, kVoices> psola_;  // 和音の声ごと。Stretch のときは、2 声目からを PSOLA で動かす
+  PsolaShifter::Memo psolaMemo_;              // 声どうしで、周期の位置を探した結果を共有する
   std::array<WorldShifter, kVoices> world_;
   ShiftMode mode_ = ShiftMode::Psola, nextMode_ = ShiftMode::Psola;  // 使用中の方式と、準備中の方式
   int warmHops_ = 0;       // 準備中の方式に音を入れた回数。0 は準備中のものが無い
