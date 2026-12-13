@@ -16,7 +16,9 @@ constexpr double kQ1 = -0.15;            // 輪郭の補正の強さ（WORLD の
 constexpr double kBandHz = 3000.0, kBandTop = 15000.0;  // ざらつきを測る帯域の刻みと上限
 constexpr double kFrameSec = 0.005;      // 測る間隔
 constexpr double kExtendSec = 0.015;     // 声の端の外まで合成し続ける長さ（切り替えの間に音が欠けないように）
-constexpr float kMinRatio = 0.25f, kMaxRatio = 4.f;
+constexpr float kMinRatio = 0.125f, kMaxRatio = 8.f;       // 高さの比率
+constexpr float kMaxTargetHz = 2500.f;                     // 合成する高さの上限（高いほど計算が増える）
+constexpr float kMinStretch = 0.25f, kMaxStretch = 4.f;    // 質感の伸び縮み
 
 int fftSize(double sr, double periods, double floorHz) {
   return 1 << (1 + static_cast<int>(std::log2(periods * sr / floorHz + 1)));
@@ -344,8 +346,8 @@ void WorldShifter::process(const float* const* in, float* const* out, const Shif
   Hop& h = hop(hopCount_);
   h.voiced = k.voiced && k.f0Hz > 0.f;
   h.f0 = std::clamp(k.f0Hz, kMinHz, kMaxHz);
-  h.ratio = std::clamp(k.ratio, kMinRatio, kMaxRatio);
-  h.stretch = std::clamp(std::pow(h.ratio, std::clamp(k.formantFollow, 0.f, 1.f)) * std::exp2(k.formantSemis / 12.f), kMinRatio, kMaxRatio);
+  h.ratio = std::clamp(k.ratio, kMinRatio, std::min(kMaxRatio, kMaxTargetHz / h.f0));
+  h.stretch = std::clamp(std::pow(h.ratio, std::clamp(k.formantFollow, 0.f, 1.f)) * std::exp2(k.formantSemis / 12.f), kMinStretch, kMaxStretch);
   ++hopCount_;
   const int64_t now = hopCount_ * kHop;
 

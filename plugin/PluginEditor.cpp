@@ -120,6 +120,7 @@ SkulpitEditor::SkulpitEditor(SkulpitProcessor& p) : AudioProcessorEditor(p), pro
   inflection_ = &knob(ids::keepInflection, "元の声の上がり下がりをどれだけ残すかです。0 で平ら、100 で元の揺れのまま。");
   bend_ = &knob(ids::bendRange, "ピッチベンドをいっぱいに動かしたときに、高さが動く幅です。");
   noMidi_ = &combo(ids::noMidi, "MIDI ノートが鳴っていない間の動きです。「そのまま通す」なら元の音のままです。");
+  overlap_ = &combo(ids::overlap, "ノートが同時に鳴っているとき、全部を和音で鳴らすか（6 音まで）、最後の音だけにするかです。");
   root_ = &combo(ids::scaleRoot, "音階の始まりの音です。");
   scale_ = &combo(ids::scaleType, "ノートがないとき、この音階のいちばん近い音に合わせます。");
   mode_ = &combo(ids::shiftMode, "高さの動かし方です。迷ったら「波を並べ直す」のままにしてください。");
@@ -189,7 +190,7 @@ void SkulpitEditor::resized() {
   top.removeFromLeft(8);
   warning_.setBounds(top);
   area.removeFromTop(6);
-  graph_.setBounds(area.removeFromTop(232));
+  graph_.setBounds(area.removeFromTop(188));
   area.removeFromTop(8);
 
   panels_.clear();
@@ -223,6 +224,8 @@ void SkulpitEditor::resized() {
   placeCombo(*noMidi_, row.removeFromLeft(112));
   placeCombo(*root_, row.removeFromLeft(50));
   placeCombo(*scale_, row);
+  pitch.removeFromTop(2);
+  placeCombo(*overlap_, pitch.removeFromTop(46).removeFromLeft(162));
 
   row = shift.removeFromTop(100);
   place(*follow_, row.removeFromLeft(row.getWidth() / 2));

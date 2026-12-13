@@ -62,7 +62,8 @@ private:
       return y;
     }
   };
-  struct HopInfo { float srcHz = 0.f, targetHz = 0.f, ratio = 1.f; bool voiced = false, lowOnly = false; };  // voiced：動かす声の区間。lowOnly：低域だけ動かす
+  // ratio：声ごとの高さの比率（0 は鳴らさない）。targetHz：最初に鳴っている声の目標
+  struct HopInfo { float srcHz = 0.f, targetHz = 0.f; std::array<float, kVoices> ratio{}; bool voiced = false, lowOnly = false; };  // voiced：動かす声の区間。lowOnly：低域だけ動かす
   static constexpr int kRing = 1024;  // hops_ の長さ（シフトの出力の遅れ / kHop より長いこと）
 
   // 2 次の IIR フィルタ
@@ -81,7 +82,8 @@ private:
 
   void processHop();
   void applyEvent(const NoteEvent& e);
-  void shiftHop(const HopInfo& now);
+  void shiftHop(const HopInfo& now, int64_t jo);
+  void mixGains(int64_t jo);  // この hop で出す音の、声ごとの音量
   void resetShifter(ShiftMode mode);
   void runShifter(ShiftMode mode, float* const* out, const HopInfo& now);
   PitchFrame extendEdge(PitchFrame pf, int64_t j, bool& lowOnly);
@@ -104,8 +106,8 @@ private:
   std::vector<float> lowHop_;  // いまの hop の、低域だけの音
   TargetPitch target_;
   StretchShifter stretch_;
-  PsolaShifter psola_;
-  WorldShifter world_;
+  std::array<PsolaShifter, kVoices> psola_;  // 和音の声ごと。Stretch のときは、2 声目からを PSOLA で動かす
+  std::array<WorldShifter, kVoices> world_;
   ShiftMode mode_ = ShiftMode::Psola, nextMode_ = ShiftMode::Psola;  // 使用中の方式と、準備中の方式
   int warmHops_ = 0;       // 準備中の方式に音を入れた回数。0 は準備中のものが無い
   float modeFade_ = 0.f;   // 準備中の方式へ移った割合
@@ -144,6 +146,10 @@ private:
   HopInfo empty_{};
   std::unique_ptr<HistoryFifo> history_ = std::make_unique<HistoryFifo>();
   float gate_ = 0.f, gateStep_ = 0.f;
+  std::array<std::array<float, kHop>, kVoices> voiceMix_{};  // 声ごとの音量（サンプルごと）
+  std::array<float, kVoices> voiceLevel_{};
+  int idle_ = 1 << 30;  // どの声も鳴っていない時間（サンプル）
+  std::array<std::vector<float>, 2> voiceOut_;
   float heldRatio_ = 1.f, heldHz_ = 0.f;  // 直前の有声の値
   float powCoef_ = 0.f, dryPow_ = 0.f, shiftPow_ = 0.f, peakRelease_ = 0.f, dryPeak_ = 0.f, shiftPeak_ = 0.f;
   PitchFrame lastFrame_{};

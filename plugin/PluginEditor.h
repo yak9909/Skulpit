@@ -44,7 +44,7 @@ private:
   PitchGraph graph_;
   std::vector<std::unique_ptr<Control>> controls_;
   Control *octave_, *retune_, *inflection_, *bend_, *noMidi_, *root_, *scale_, *mode_, *follow_, *shift_, *strength_, *voice_, *rest_,
-      *limiter_, *bypass_, *latency_;
+      *limiter_, *bypass_, *latency_, *overlap_;
   juce::Label title_, warning_;
   struct Panel { juce::String name; juce::Rectangle<int> area; };
   std::vector<Panel> panels_;

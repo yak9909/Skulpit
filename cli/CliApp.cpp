@@ -28,6 +28,7 @@ const char* kUsage =
     "  [--shift psola|stretch|world] [--formant-follow 0..1]\n"
     "  [--formant none|true] [--keep-inflection 0..1] [--voice-strength 0..1]\n"
     "  [--voice-gain <dB>] [--residual-gain <dB>] [--latency quality|low|live]\n"
+    "  [--overlap chord|last]\n"
     "  [--level <rms dB>] [--block 512] [--model <onnx>]\n";
 
 struct Wav { unsigned channels = 0; unsigned sr = 0; std::vector<float> data; };  // インターリーブ
@@ -131,6 +132,7 @@ int runCli(const std::vector<std::string>& args) {
   p.formantFollow = std::clamp(std::stof(get("formant-follow", "0")), 0.f, 1.f);
   p.keepInflection = std::stof(get("keep-inflection", "0"));
   p.voiceStrength = std::clamp(std::stof(get("voice-strength", "0.5")), 0.f, 1.f);
+  p.chords = get("overlap", "chord") != "last";
   p.voiceGainDb = std::stof(get("voice-gain", "0"));
   p.residualGainDb = std::stof(get("residual-gain", "0"));
   const int block = std::max(1, std::stoi(get("block", "512")));

@@ -3,12 +3,15 @@
 #include <atomic>
 #include <cstdint>
 
+#include "skulpit/Types.h"
+
 namespace skulpit {
 
 // 画面に出すための、1 hop ぶんの解析結果
 struct HistoryPoint {
   float srcHz = 0.f, targetHz = 0.f;  // 元の高さと目標。0 は無し
   bool voiced = false, lowOnly = false;  // 動かしているか、低域だけを動かしているか
+  std::array<float, kVoices - 1> more{};  // 和音の、ほかの声の目標。0 は無し
 };
 
 // 音声スレッド（push）から画面のスレッド（pop）への待ち行列。ロックも確保もしない。

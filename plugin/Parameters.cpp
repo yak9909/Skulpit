@@ -31,6 +31,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
   add(ids::residualGain, "声以外の音量", {-24.f, 12.f, 0.1f}, 0.f, "dB");
   l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{ids::limiter, 1}, u8("音割れ防止"), true));
   l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{ids::bypass, 1}, u8("バイパス"), false));
+  choice(ids::overlap, "重なったノート", {u8("和音で鳴らす"), u8("最後の音だけ")}, 0);
   // 変えると準備をやり直すので、オートメーションはできない。並びは skulpit::LatencyMode と同じ
   l.add(std::make_unique<juce::AudioParameterChoice>(
       juce::ParameterID{ids::latencyMode, 1}, u8("反応の速さ"),
@@ -61,5 +62,6 @@ skulpit::Params readParams(const juce::AudioProcessorValueTreeState& s) {
   p.voiceGainDb = v(ids::voiceGain);
   p.residualGainDb = v(ids::residualGain);
   p.limiter = v(ids::limiter) > 0.5f;
+  p.chords = index(ids::overlap, 2) == 0;
   return p;
 }

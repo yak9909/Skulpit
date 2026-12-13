@@ -74,9 +74,10 @@ void Engine::prepare(double sr, int maxBlock, int numChannels, const std::filesy
     shiftLatency_ = std::max(shiftLatency_, stretch_.latencySamples());
   }
   if (profile_.world) shiftLatency_ = std::max(shiftLatency_, WorldShifter::minLatency(sr));
-  psola_.prepare(sr, numCh_, shiftLatency_, profile_.anchorSec);
-  if (profile_.world) world_.prepare(sr, numCh_, shiftLatency_);
-  shiftLatency_ = psola_.latencySamples();
+  for (auto& s : psola_) s.prepare(sr, numCh_, shiftLatency_, profile_.anchorSec);
+  if (profile_.world) for (auto& s : world_) s.prepare(sr, numCh_, shiftLatency_);
+  shiftLatency_ = psola_[0].latencySamples();
+  for (auto& b : voiceOut_) b.assign(kHop, 0.f);
   // シフトには、F0 が分かっている時刻の音を、その時刻の比率と一緒に入れる
   firHalf_ = static_cast<int>(std::lround(sr * 1.5e-3));
   fir_.resize(2 * firHalf_ + 1);
@@ -170,6 +171,8 @@ void Engine::reset() {
   std::fill(restRing_.begin(), restRing_.end(), 1.f);
   restGain_ = 1.f;
   voiceGain_ = -1.f;
+  voiceLevel_.fill(0.f);
+  idle_ = 1 << 30;
   mixPos_ = 0;
   lowPeak_ = edgeHz_ = lowGate_ = 0.f;
   edgeRun_ = 0;
@@ -279,34 +282,76 @@ ShiftMode Engine::wantedMode() const {
 
 void Engine::resetShifter(ShiftMode mode) {
   switch (mode) {
-    case ShiftMode::Stretch: stretch_.reset(); break;
-    case ShiftMode::Psola: psola_.reset(); break;
-    case ShiftMode::World: world_.reset(); break;
+    case ShiftMode::Stretch:
+      stretch_.reset();
+      for (size_t v = 1; v < psola_.size(); ++v) psola_[v].reset();
+      break;
+    case ShiftMode::Psola: for (auto& s : psola_) s.reset(); break;
+    case ShiftMode::World: for (auto& s : world_) s.reset(); break;
+  }
+}
+
+// 声の数が変わるときは 10 ms でなめらかに移し、大きさは 1/√(声の数) でそろえる。
+// 声の区間の頭では、全体の切り替え（gate_）がなめらかにするので、すぐに目標の音量にする
+void Engine::mixGains(int64_t jo) {
+  const int turn = shiftLatency_ % kHop, ramp = static_cast<int>(1.f / gateStep_) + 1;
+  std::array<float, kVoices> to{};
+  bool any = false;
+  auto aim = [&](int64_t frame) {
+    const HopInfo& h = hopAt(frame);
+    const auto n = std::count_if(h.ratio.begin(), h.ratio.end(), [](float r) { return r > 0.f; });
+    any = h.voiced;
+    const float level = n > 1 ? 1.f / std::sqrt(static_cast<float>(n)) : 1.f;
+    for (size_t v = 0; v < to.size(); ++v) to[v] = h.ratio[v] > 0.f ? level : 0.f;
+  };
+  aim(jo - 1);
+  for (int i = 0; i < kHop; ++i) {
+    if (i == turn) aim(jo);
+    if (any) {
+      for (size_t v = 0; v < to.size(); ++v)
+        voiceLevel_[v] = idle_ >= ramp ? to[v] : voiceLevel_[v] + std::clamp(to[v] - voiceLevel_[v], -gateStep_, gateStep_);
+      idle_ = 0;
+    } else if (idle_ < ramp) {
+      ++idle_;
+    }
+    for (size_t v = 0; v < to.size(); ++v) voiceMix_[v][static_cast<size_t>(i)] = voiceLevel_[v];
   }
 }
 
 void Engine::runShifter(ShiftMode mode, float* const* out, const HopInfo& now) {
   const float* in[2] = {delayed_[0].data(), delayed_[numCh_ - 1].data()};
+  float* part[2] = {voiceOut_[0].data(), voiceOut_[numCh_ - 1].data()};
   ShiftControl k;
   k.formantFollow = params_.formantMode == FormantMode::None ? 1.f : params_.formantFollow;
   k.formantSemis = params_.formantShiftSemis;
-  k.voiced = now.voiced;
-  if (mode != ShiftMode::Stretch) {
-    k.ratio = now.ratio;
+  for (int c = 0; c < numCh_; ++c) std::fill(out[c], out[c] + kHop, 0.f);
+  for (size_t v = 0; v < static_cast<size_t>(kVoices); ++v) {
+    // 鳴らしていない声にも音は渡しておく（途中から鳴らすとき、直前の音が要るため）
+    k.voiced = now.voiced && now.ratio[v] > 0.f;
+    k.ratio = k.voiced ? now.ratio[v] : 1.f;
     k.f0Hz = now.srcHz;
-    if (mode == ShiftMode::Psola) psola_.process(in, out, k);
-    else world_.process(in, out, k);
-  } else {
-    // 声の切れ目では直前の比率を保ち、余韻が元の高さに戻らないようにする
-    k.ratio = heldRatio_;
-    k.f0Hz = heldHz_;
-    stretch_.process(in, out, k);
+    if (mode == ShiftMode::Stretch && v == 0) {
+      // 声の切れ目では直前の比率を保ち、余韻が元の高さに戻らないようにする
+      k.voiced = now.voiced;
+      k.ratio = heldRatio_;
+      k.f0Hz = heldHz_;
+      stretch_.process(in, part, k);
+    } else if (mode == ShiftMode::World) {
+      world_[v].process(in, part, k);
+    } else {
+      psola_[v].process(in, part, k);
+    }
+    const auto& level = voiceMix_[v];
+    if (std::all_of(level.begin(), level.end(), [](float g) { return g == 0.f; })) continue;
+    for (int c = 0; c < numCh_; ++c)
+      for (int i = 0; i < kHop; ++i) out[c][i] += level[static_cast<size_t>(i)] * part[c][i];
   }
 }
 
 // 選ばれた方式だけを動かす。途中で方式が変わったら、新しいほうに遅れの分の音がたまるまで裏で動かし、
 // それから 10 ms で移る（声が途切れないように）
-void Engine::shiftHop(const HopInfo& now) {
+void Engine::shiftHop(const HopInfo& now, int64_t jo) {
+  mixGains(jo);
   float* out[2] = {shifted_[0].data(), shifted_[numCh_ - 1].data()};
   const ShiftMode wanted = wantedMode();
   if (hopCount_ == 1) mode_ = wanted;  // 最初の音の前なら、そのまま替える
@@ -412,9 +457,14 @@ void Engine::processHop() {
       ++eventHead_;
     }
     h.srcHz = pf.f0Hz;
-    h.targetHz = target_.next(pf.f0Hz, p);
-    h.voiced = pf.f0Hz > 0.f && h.targetHz > 0.f;  // 目標が無い（Bypass）声は、元の音のまま通す
-    h.ratio = h.voiced ? h.targetHz / pf.f0Hz : 1.f;
+    std::array<float, kVoices> targets;
+    target_.next(pf.f0Hz, p, targets);
+    for (size_t v = 0; v < targets.size(); ++v) {
+      if (pf.f0Hz <= 0.f || targets[v] <= 0.f) continue;
+      h.ratio[v] = targets[v] / pf.f0Hz;
+      if (!h.voiced) h.targetHz = targets[v];
+      h.voiced = true;  // 目標が 1 つも無い（Bypass）声は、元の音のまま通す
+    }
     hops_[static_cast<size_t>(j % kRing)] = h;
     lastFrame_ = pf;
     lastLowOnly_ = h.lowOnly;
@@ -424,17 +474,17 @@ void Engine::processHop() {
   // 3. 全帯域をシフト
   const HopInfo& hs = hopAt(j);
   if (hs.voiced) {
-    heldRatio_ = hs.ratio;
+    if (hs.ratio[0] > 0.f) heldRatio_ = hs.ratio[0];
     heldHz_ = hs.srcHz;
   }
   for (int c = 0; c < numCh_; ++c)
     for (int i = 0; i < kHop; ++i) delayed_[c][i] = audioDelay_d_[c].push(inFifo_[c][i], pitchLatency_);
-  shiftHop(hs);
+  const int64_t jo = j - shiftLatency_ / kHop;
+  shiftHop(hs, jo);
 
   // 4. 有声の度合いで、シフトした音と元の音（シフトの遅れに合わせたもの）を切り替える。
   //    いま出る音の時刻は、シフトに入れた音からシフトの遅れだけ前。
   //    遅れは kHop の倍数とは限らないので、最初の turn サンプルはもう 1 つ前のフレームに当たる
-  const int64_t jo = j - shiftLatency_ / kHop;
   const int turn = shiftLatency_ % kHop;
   // gate_ は全帯域、lowGate_ は低域の切り替え。サ行に声が重なる所では低域だけを動かす
   float gateTarget = 0.f, lowTarget = 0.f, restTarget = 1.f;
@@ -456,7 +506,15 @@ void Engine::processHop() {
   aim(jo - 1);
   {
     const HopInfo& h = hopAt(jo);
-    history_->push({h.srcHz, h.targetHz, h.voiced, h.lowOnly});
+    HistoryPoint q{h.srcHz, h.targetHz, h.voiced, h.lowOnly};
+    size_t n = 0;
+    bool first = true;
+    for (float ratio : h.ratio) {
+      if (ratio <= 0.f) continue;
+      if (!first) q.more[n++] = ratio * h.srcHz;
+      first = false;
+    }
+    history_->push(q);
   }
   const size_t mask = gateRing_.size() - 1;
   const float gvTo = dbToGain(p.voiceGainDb), gvFrom = voiceGain_ < 0.f ? gvTo : voiceGain_;

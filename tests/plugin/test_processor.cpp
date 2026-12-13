@@ -171,7 +171,7 @@ TEST_CASE("plugin_state_roundtrip") {
   juce::MemoryBlock data;
   a.p.getStateInformation(data);
   b.p.setStateInformation(data.getData(), static_cast<int>(data.getSize()));
-  REQUIRE(a.p.getParameters().size() == 16);
+  REQUIRE(a.p.getParameters().size() == 17);
   for (int i = 0; i < a.p.getParameters().size(); ++i) {
     auto *p = a.p.getParameters()[i], *q = b.p.getParameters()[i];
     INFO(p->getName(64));
@@ -291,6 +291,7 @@ TEST_CASE("plugin_editor_snapshot") {
     const float hz = contour[static_cast<size_t>(i * 128 / 48)];
     const float target = hz > 0 ? skulpit::midiToHz(static_cast<float>(60 + 4 * (i / 350 % 3))) : 0.f;
     points.push_back({hz, target, hz > 0, i % 500 < 40});
+    if (i > 1000) points.back().more[0] = target * 1.26f;
   }
   editor->graph().setSampleRate(kSr);
   editor->graph().add(points.data(), static_cast<int>(points.size()));

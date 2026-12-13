@@ -10,7 +10,7 @@ inline constexpr const char *shiftMode = "shiftMode", *formantFollow = "formantF
                             *voiceStrength = "voiceStrength", *keepInflection = "keepInflection", *retune = "retune",
                             *octave = "octave", *noMidi = "noMidi", *scaleRoot = "scaleRoot", *scaleType = "scaleType",
                             *bendRange = "bendRange", *voiceGain = "voiceGain", *residualGain = "residualGain",
-                            *limiter = "limiter", *bypass = "bypass", *latencyMode = "latencyMode";
+                            *limiter = "limiter", *bypass = "bypass", *latencyMode = "latencyMode", *overlap = "overlap";
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout();

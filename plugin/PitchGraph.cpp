@@ -67,5 +67,6 @@ void PitchGraph::paint(juce::Graphics& g) {
   using P = skulpit::HistoryPoint;
   draw([](const P& p) { return p.srcHz; }, style::source, 1.8f, false);
   draw([](const P& p) { return p.voiced && !p.lowOnly ? p.targetHz : 0.f; }, style::accent, 2.4f, false);
+  for (size_t v = 0; v < P{}.more.size(); ++v) draw([v](const P& p) { return p.voiced ? p.more[v] : 0.f; }, style::accent, 2.4f, false);
   draw([](const P& p) { return p.voiced && p.lowOnly ? p.targetHz : 0.f; }, style::accent, 2.0f, true);
 }

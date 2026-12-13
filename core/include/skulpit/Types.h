@@ -51,10 +51,13 @@ struct Params {
   int   scaleRoot = 0;             // 0 = C
   uint16_t scaleMask = 0x0FFF;     // 12 ビット。0x0FFF = クロマチック、0x0AB5 = メジャー
   float pitchBendRangeSemis = 2.0f;
+  bool chords = true;              // 同時に押されたノートを全部鳴らす。false なら最後の音だけ
 };
 
 // 解析の刻み（入力のサンプルレートでのサンプル数）
 constexpr int kHop = 128;
+// 和音で同時に鳴らせる数
+constexpr int kVoices = 6;
 
 inline float hzToMidi(float hz) { return 69.f + 12.f * std::log2(hz / 440.f); }
 inline float midiToHz(float note) { return 440.f * std::exp2((note - 69.f) / 12.f); }

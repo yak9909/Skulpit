@@ -31,6 +31,7 @@ skulpit-cli --in in.wav --out out.wav [--target sine|fixed|scale|midi]
             [--shift psola|stretch|world] [--formant-follow 0..1]
             [--formant none|true] [--keep-inflection 0..1] [--voice-strength 0..1]
             [--voice-gain <dB>] [--residual-gain <dB>] [--latency quality|low|live]
+            [--overlap chord|last]
             [--block 512] [--model <onnx>]
 ```
 
@@ -42,6 +43,7 @@ skulpit-cli --in in.wav --out out.wav [--target sine|fixed|scale|midi]
 - `--voice-strength`：どこまでを声として動かすか。0.5（既定）が標準で、上げるほど多くを声として動かし、下げるほど多くを元の音のまま通します。
 - `--voice-gain`・`--residual-gain`：動かした声と、それ以外（サ行・息・雑音）の音量。
 - `--latency`：先読みの長さ。`quality`（既定、約 0.9 秒）、`low`（約 0.3 秒、`stretch` は使えない）、`live`（約 0.04 秒、`psola` だけ。声の出だしで元の声が残りやすい）。
+- `--overlap`：MIDI ノートが重なったとき、`chord`（既定）は和音で全部（6 音まで）、`last` は最後の音だけを鳴らします。MIDI ファイルのピッチベンドは読みません（プラグインでは効きます）。
 - 出力が 0 dBFS を超える場合は、割れないよう全体の音量を下げて書き出します（下げた量を表示します）。
 
 `tools/render_trial.ps1` は、`test-audio/` の素材からお試しの音を `test-audio/out/` に書き出します。

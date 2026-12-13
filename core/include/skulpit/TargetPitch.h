@@ -21,8 +21,10 @@ public:
   void noteOff(int note);
   void allNotesOff() { held_ = 0; }
   void pitchBend(float normalized) { bend_ = normalized; }  // -1..1
-  // 1 フレーム進め、目標 F0 を返す。srcHz = 0 か Bypass なら 0（動かさない）。
-  float next(float srcHz, const Params& p);
+  // 1 フレーム進め、声ごとの目標 F0 を out に入れる。鳴らさない声は 0。srcHz = 0 か Bypass なら全部 0（動かさない）。
+  // ノートは、離すまで同じ声に割り当てる。同じフレームで離した音と押した音は、同じ声で受け継ぐ
+  void next(float srcHz, const Params& p, std::array<float, kVoices>& out);
+  float next(float srcHz, const Params& p);  // 最後の音だけを使う
 
 private:
   double frameSec_ = kHop / 48000.0;
@@ -34,7 +36,8 @@ private:
   int held_ = 0;
   float bend_ = 0.f;
   float center_ = 0.f;   // src の半音のなめらかな値
-  float current_ = 0.f;  // 一次遅れで動く基準の音
+  struct Voice { bool on = false; int note = -1; float current = 0.f; };  // current：一次遅れで動く基準の音。note -1 は MIDI 以外
+  std::array<Voice, kVoices> voices_{};
   bool voicedPrev_ = false;
 };
 

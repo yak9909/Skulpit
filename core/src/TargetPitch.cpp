@@ -29,6 +29,7 @@ void TargetPitch::reset() {
   time_ = 0.0;
   held_ = 0;
   bend_ = 0.f;
+  voices_.fill({});
   voicedPrev_ = false;
 }
 
@@ -55,42 +56,73 @@ void TargetPitch::noteOff(int note) {
 }
 
 float TargetPitch::next(float srcHz, const Params& p) {
+  Params q = p;
+  q.chords = false;
+  std::array<float, kVoices> out;
+  next(srcHz, q, out);
+  return *std::max_element(out.begin(), out.end());
+}
+
+void TargetPitch::next(float srcHz, const Params& p, std::array<float, kVoices>& out) {
+  out.fill(0.f);
   const double t = time_;
   time_ += frameSec_;
-  if (srcHz <= 0.f) { voicedPrev_ = false; return 0.f; }
+  if (srcHz <= 0.f) { voicedPrev_ = false; return; }
 
   const float src = hzToMidi(srcHz);
   // src の中心（約 150 ms のなめらかさ）
   const float a = static_cast<float>(1.0 - std::exp(-frameSec_ / 0.15));
   center_ = voicedPrev_ ? center_ + a * (src - center_) : src;
 
-  float base;
-  bool useBend = false;
-  switch (source_) {
-    case TargetSource::Fixed: base = fixedNote_; break;
-    case TargetSource::Sine:
-      base = sineCenter_ + sineDepth_ * static_cast<float>(std::sin(2.0 * std::numbers::pi * t / sinePeriod_));
-      break;
-    case TargetSource::Midi:
-      if (held_ > 0) { base = static_cast<float>(stack_[held_ - 1]); useBend = true; break; }
-      if (p.noMidiMode == NoMidiMode::Bypass) { voicedPrev_ = false; return 0.f; }
-      [[fallthrough]];
-    case TargetSource::Scale:
-    default:
-      base = snapToScale(p.keepInflection > 0.f ? center_ : src, p.scaleRoot, p.scaleMask);
-      break;
-  }
-  if (useBend) base += bend_ * p.pitchBendRangeSemis;
-  base += 12.f * static_cast<float>(p.octaveShift);
-
-  if (!voicedPrev_ || p.retuneMs <= 0.f) {
-    current_ = base;
+  // 鳴らす音を決める。MIDI 以外では、note が -1 の 1 音だけ
+  std::array<int, kVoices> want;
+  int count = 1;
+  want[0] = -1;
+  float base = 0.f;
+  const bool midi = source_ == TargetSource::Midi && held_ > 0;
+  if (midi) {
+    count = p.chords ? std::min(held_, kVoices) : 1;  // 多すぎるときは、後から押したほうを残す
+    for (int i = 0; i < count; ++i) want[static_cast<size_t>(i)] = stack_[static_cast<size_t>(held_ - count + i)];
+  } else if (source_ == TargetSource::Fixed) {
+    base = fixedNote_;
+  } else if (source_ == TargetSource::Sine) {
+    base = sineCenter_ + sineDepth_ * static_cast<float>(std::sin(2.0 * std::numbers::pi * t / sinePeriod_));
+  } else if (source_ == TargetSource::Midi && p.noMidiMode == NoMidiMode::Bypass) {
+    voicedPrev_ = false;
+    return;
   } else {
-    const float r = static_cast<float>(1.0 - std::exp(-frameSec_ / (p.retuneMs / 1000.0)));
-    current_ += r * (base - current_);
+    base = snapToScale(p.keepInflection > 0.f ? center_ : src, p.scaleRoot, p.scaleMask);
+  }
+
+  // 離された音の声を空け、新しい音を割り当てる。いま空いた声を優先して、高さをなめらかに受け継ぐ
+  std::array<bool, kVoices> freed{}, fresh{};
+  for (size_t v = 0; v < voices_.size(); ++v)
+    if (voices_[v].on && std::find(want.begin(), want.begin() + count, voices_[v].note) == want.begin() + count) {
+      voices_[v].on = false;
+      freed[v] = true;
+    }
+  for (int i = 0; i < count; ++i) {
+    const int note = want[static_cast<size_t>(i)];
+    if (std::any_of(voices_.begin(), voices_.end(), [&](const Voice& v) { return v.on && v.note == note; })) continue;
+    size_t at = voices_.size();
+    for (size_t v = voices_.size(); v-- > 0;) if (!voices_[v].on && (at == voices_.size() || freed[v] >= freed[at])) at = v;
+    if (at == voices_.size()) continue;
+    fresh[at] = !freed[at];
+    voices_[at].on = true;
+    voices_[at].note = note;
+  }
+
+  const float r = p.retuneMs > 0.f ? static_cast<float>(1.0 - std::exp(-frameSec_ / (p.retuneMs / 1000.0))) : 1.f;
+  for (size_t v = 0; v < voices_.size(); ++v) {
+    Voice& o = voices_[v];
+    if (!o.on) continue;
+    float to = o.note < 0 ? base : static_cast<float>(o.note) + bend_ * p.pitchBendRangeSemis;
+    to += 12.f * static_cast<float>(p.octaveShift);
+    if (!voicedPrev_ || fresh[v] || p.retuneMs <= 0.f) o.current = to;
+    else o.current += r * (to - o.current);
+    out[v] = midiToHz(o.current + p.keepInflection * (src - center_));
   }
   voicedPrev_ = true;
-  return midiToHz(current_ + p.keepInflection * (src - center_));
 }
 
 } // namespace skulpit

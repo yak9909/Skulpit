@@ -10,7 +10,8 @@ namespace {
 constexpr double kAnchorSec = 0.10;   // 区間の頭で、最初の印を決めるまでに待つ長さの標準（最大）
 constexpr double kExtendSec = 0.015;  // 声の端の外まで並べ続ける長さ（切り替えの間に音が欠けないように）
 constexpr double kSearch = 0.12;      // 次の印を探す幅（周期に対する割合）
-constexpr double kMinRatio = 0.25, kMaxRatio = 4.0;
+constexpr double kMinRatio = 0.125, kMaxRatio = 8.0;  // 高さの比率
+constexpr float kMinStretch = 0.25f, kMaxStretch = 4.f;  // 質感の伸び縮み
 } // namespace
 
 int PsolaShifter::minLatency(double sr) {
@@ -243,7 +244,7 @@ void PsolaShifter::process(const float* const* in, float* const* out, const Shif
   h.f0 = k.f0Hz;
   h.ratio = static_cast<float>(std::clamp<double>(k.ratio, kMinRatio, kMaxRatio));
   h.stretch = std::clamp(std::pow(h.ratio, std::clamp(k.formantFollow, 0.f, 1.f)) * std::exp2(k.formantSemis / 12.f),
-                         static_cast<float>(kMinRatio), static_cast<float>(kMaxRatio));
+                         kMinStretch, kMaxStretch);
   const bool open = segmentCount_ > 0 && segment(segmentCount_ - 1).last < 0;
   if (h.voiced && !open) segment(segmentCount_++) = {hopCount_, -1};
   if (!h.voiced && open) segment(segmentCount_ - 1).last = hopCount_ - 1;
