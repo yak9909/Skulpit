@@ -25,6 +25,19 @@ SkulpitProcessor::SkulpitProcessor()
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       state(*this, nullptr, "Skulpit", createLayout()) {
   bypass_ = dynamic_cast<juce::AudioParameterBool*>(state.getParameter(ids::bypass));
+  state.addParameterListener(ids::latencyMode, this);
+}
+
+SkulpitProcessor::~SkulpitProcessor() {
+  state.removeParameterListener(ids::latencyMode, this);
+  cancelPendingUpdate();
+}
+
+void SkulpitProcessor::handleAsyncUpdate() {
+  if (channels_ == 0 || readLatencyMode(state) == latencyMode_) return;
+  suspendProcessing(true);
+  prepareToPlay(rate_, block_);
+  suspendProcessing(false);
 }
 
 bool SkulpitProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
@@ -34,8 +47,12 @@ bool SkulpitProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const 
 }
 
 void SkulpitProcessor::prepareToPlay(double sampleRate, int maximumBlock) {
+  rate_ = sampleRate;
+  block_ = maximumBlock;
   channels_ = juce::jlimit(1, 2, getMainBusNumInputChannels());
   engine_.setParams(readParams(state));
+  latencyMode_ = readLatencyMode(state);
+  engine_.setProfile(skulpit::profileFor(latencyMode_));
   engine_.prepare(sampleRate, maximumBlock, channels_, skulpit::moduleFolder() / "swift_f0.onnx");
   engine_.target().setSource(skulpit::TargetSource::Midi);
   usingModel_ = engine_.usingModel();

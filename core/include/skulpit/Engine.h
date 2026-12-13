@@ -7,6 +7,7 @@
 
 #include "skulpit/HistoryFifo.h"
 #include "skulpit/LatencyProfile.h"
+#include "skulpit/LiveTracker.h"
 #include "skulpit/OnnxDetector.h"
 #include "skulpit/PitchRefiner.h"
 #include "skulpit/PitchSmoother.h"
@@ -98,6 +99,9 @@ private:
   PitchTracker tracker_;
   PitchRefiner refiner_;
   PitchSmoother smoother_;
+  LiveTracker live_;
+  bool useLive_ = false;
+  std::vector<float> lowHop_;  // いまの hop の、低域だけの音
   TargetPitch target_;
   StretchShifter stretch_;
   PsolaShifter psola_;
@@ -144,6 +148,7 @@ private:
   float powCoef_ = 0.f, dryPow_ = 0.f, shiftPow_ = 0.f, peakRelease_ = 0.f, dryPeak_ = 0.f, shiftPeak_ = 0.f;
   PitchFrame lastFrame_{};
   float lastTarget_ = 0.f;
+  float livePeak_ = 0.f;
   float ceil_ = 0.f, limit_ = 1.f, ceilRelease_ = 0.f, limitRelease_ = 0.f;  // 出力の上限と、いまの下げ幅
 };
 

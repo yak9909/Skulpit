@@ -31,7 +31,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
   add(ids::residualGain, "声以外の音量", {-24.f, 12.f, 0.1f}, 0.f, "dB");
   l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{ids::limiter, 1}, u8("音割れ防止"), true));
   l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{ids::bypass, 1}, u8("バイパス"), false));
+  // 変えると準備をやり直すので、オートメーションはできない。並びは skulpit::LatencyMode と同じ
+  l.add(std::make_unique<juce::AudioParameterChoice>(
+      juce::ParameterID{ids::latencyMode, 1}, u8("反応の速さ"),
+      juce::StringArray{u8("高品質（約 0.9 秒）"), u8("低遅延（約 0.3 秒）"), u8("リアルタイム（約 0.04 秒）")}, 0,
+      juce::AudioParameterChoiceAttributes().withAutomatable(false)));
   return l;
+}
+
+skulpit::LatencyMode readLatencyMode(const juce::AudioProcessorValueTreeState& s) {
+  return static_cast<skulpit::LatencyMode>(juce::jlimit(0, 2, juce::roundToInt(s.getRawParameterValue(ids::latencyMode)->load())));
 }
 
 skulpit::Params readParams(const juce::AudioProcessorValueTreeState& s) {

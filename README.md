@@ -30,7 +30,7 @@ skulpit-cli --in in.wav --out out.wav [--target sine|fixed|scale|midi]
             [--note <MIDI ノート>] [--midi <file.mid>]
             [--shift psola|stretch|world] [--formant-follow 0..1]
             [--formant none|true] [--keep-inflection 0..1] [--voice-strength 0..1]
-            [--voice-gain <dB>] [--residual-gain <dB>]
+            [--voice-gain <dB>] [--residual-gain <dB>] [--latency quality|low|live]
             [--block 512] [--model <onnx>]
 ```
 
@@ -41,6 +41,7 @@ skulpit-cli --in in.wav --out out.wav [--target sine|fixed|scale|midi]
 - `--formant-follow`：声の質感を高さと一緒に動かす割合。0（既定）で元の質感を保ち、1 で高さと同じだけ動きます。`--formant none` は 1 と同じです。
 - `--voice-strength`：どこまでを声として動かすか。0.5（既定）が標準で、上げるほど多くを声として動かし、下げるほど多くを元の音のまま通します。
 - `--voice-gain`・`--residual-gain`：動かした声と、それ以外（サ行・息・雑音）の音量。
+- `--latency`：先読みの長さ。`quality`（既定、約 0.9 秒）、`low`（約 0.3 秒、`stretch` は使えない）、`live`（約 0.04 秒、`psola` だけ。声の出だしで元の声が残りやすい）。
 - 出力が 0 dBFS を超える場合は、割れないよう全体の音量を下げて書き出します（下げた量を表示します）。
 
 `tools/render_trial.ps1` は、`test-audio/` の素材からお試しの音を `test-audio/out/` に書き出します。

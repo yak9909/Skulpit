@@ -59,6 +59,12 @@ void Engine::prepare(double sr, int maxBlock, int numChannels, const std::filesy
   yinDelay_d_.init(yinDelay_);
   smoother_.prepare(profile_.smootherLook, profile_.maxGap, profile_.minVoiced);
   pitchLatency_ = detLatency_ + smoother_.latencyFrames() * kHop;
+  useLive_ = profile_.liveSec > 0.0;
+  if (useLive_) {
+    live_.prepare(sr);
+    pitchLatency_ = std::max(1, static_cast<int>(std::lround(profile_.liveSec * sr / kHop))) * kHop;
+  }
+  lowHop_.assign(kHop, 0.f);
   target_.prepare(sr, kHop);
 
   // 遅れは、使える方式の中で最も長いものにそろえる。方式を切り替えても遅れは変わらない
@@ -92,7 +98,7 @@ void Engine::prepare(double sr, int maxBlock, int numChannels, const std::filesy
   mono_.assign(kHop, 0.f);
   yinHist_.assign(yin_.frameLength(), 0.f);
   size_t ring = 1;
-  while (ring < static_cast<size_t>(pitchLatency_ + refiner_.frameLength() + 4 * kHop)) ring <<= 1;
+  while (ring < static_cast<size_t>(std::max(pitchLatency_, detLatency_) + refiner_.frameLength() + 4 * kHop)) ring <<= 1;
   monoRing_.assign(ring, 0.f);
   lowRing_.assign(ring, 0.f);
   envRing_.assign(ring, 0.f);
@@ -133,10 +139,11 @@ void Engine::reset() {
     else detectorStale_ = !onnx_.tryReset();
   }
   yinDelay_d_.clear();
-  ceil_ = 0.f;
+  ceil_ = livePeak_ = 0.f;
   limit_ = 1.f;
   tracker_.reset();
   smoother_.reset();
+  if (useLive_) live_.reset();
   target_.reset();
   if (profile_.stretch) resetShifter(ShiftMode::Stretch);
   if (profile_.world) resetShifter(ShiftMode::World);
@@ -335,6 +342,7 @@ void Engine::processHop() {
     for (int c = 0; c < numCh_; ++c) s += inFifo_[c][i];
     mono_[i] = s / static_cast<float>(numCh_);
     const float lo = lowB_.push(lowA_.push(mono_[i])), hi = highF_.push(mono_[i]);
+    lowHop_[i] = lo;
     pw.all += mono_[i] * mono_[i];
     pw.low += lo * lo;
     pw.high += hi * hi;
@@ -378,7 +386,18 @@ void Engine::processHop() {
     raw = tracker_.push(cand, n, aper);
     raw.confidence = raw.f0Hz > 0.f ? std::max(raw.voicedProb, raw.confidence) : 0.f;
   }
-  PitchFrame pf = smoother_.push(raw);
+  PitchFrame pf;
+  if (useLive_) {
+    // 声の低域の大きさが目安よりずっと小さければ、声を探さない
+    livePeak_ = std::max(pw.low, livePeak_ * static_cast<float>(std::pow(10.0, -0.8 * kHop / sr_)));
+    const bool told = raw.confidence >= 0.5f && raw.f0Hz > 0.f;  // AI が（少し前の音を）声と言っている
+    const bool loud = pw.low > 1e-6f / 7.f && pw.low > (told ? 0.25f : 1.f) * kEdgeFloor * livePeak_;
+    const int age = detLatency_ / kHop;
+    const bool hiss = pw.high > 2.f * pw.low;
+    pf = live_.push(lowHop_.data(), loud && (told || !hiss), hopCount_ >= age && !detectorStale_, told ? raw.f0Hz : 0.f, age, p.voiceStrength);
+  } else {
+    pf = smoother_.push(raw);
+  }
 
   // 2. 目標（hop j の時刻で計算する）
   const int64_t j = hopCount_ - pitchLatency_ / kHop;

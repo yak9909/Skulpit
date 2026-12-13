@@ -131,10 +131,11 @@ SkulpitEditor::SkulpitEditor(SkulpitProcessor& p) : AudioProcessorEditor(p), pro
   limiter_ = &toggle(ids::limiter, "動かした声が大きくなりすぎて割れるのを防ぎます。");
   bypass_ = &toggle(ids::bypass, "補正せず、元の音をそのまま出します。");
 
+  latency_ = &combo(ids::latencyMode, "操作してから音に出るまでの時間です。編集中は短く、仕上げと書き出しは「高品質」がおすすめです。");
+
   title_.setText("Skulpit", juce::dontSendNotification);
   title_.setFont(style::font(22.f, true));
   addAndMakeVisible(title_);
-  warning_.setText(u8("検出モデルを読み込めないため、簡易検出で動いています"), juce::dontSendNotification);
   warning_.setFont(style::font(13.f));
   warning_.setColour(juce::Label::textColourId, style::warn);
   addChildComponent(warning_);
@@ -150,7 +151,17 @@ void SkulpitEditor::timerCallback() {
   graph_.setSampleRate(proc_.getSampleRate() > 0 ? proc_.getSampleRate() : 48000.0);
   skulpit::HistoryPoint buf[512];
   for (int n; (n = proc_.history().pop(buf, 512)) > 0;) graph_.add(buf, n);
-  warning_.setVisible(proc_.getSampleRate() > 0 && !proc_.usingModel());
+  // 反応の速さによって、使えない動かし方がある
+  const auto profile = skulpit::profileFor(readLatencyMode(proc_.state));
+  auto* modes = static_cast<juce::ComboBox*>(mode_->part.get());
+  modes->setItemEnabled(1, profile.stretch);
+  modes->setItemEnabled(3, profile.world);
+  const int chosen = modes->getSelectedId();
+  const bool unusable = (chosen == 1 && !profile.stretch) || (chosen == 3 && !profile.world);
+  const bool noModel = proc_.getSampleRate() > 0 && !proc_.usingModel();
+  warning_.setText(noModel ? u8("検出モデルを読み込めないため、簡易検出で動いています")
+                           : u8("この速さでは「波を並べ直す」で動きます"), juce::dontSendNotification);
+  warning_.setVisible(noModel || unusable);
   // 「そのまま通す」の間は、キーと音階は効かない
   const bool scale = *proc_.state.getRawParameterValue(ids::noMidi) < 0.5f;
   root_->part->setEnabled(scale);
@@ -171,8 +182,11 @@ void SkulpitEditor::paint(juce::Graphics& g) {
 void SkulpitEditor::resized() {
   auto area = getLocalBounds().reduced(10);
   auto top = area.removeFromTop(28);
-  title_.setBounds(top.removeFromLeft(110));
-  bypass_->part->setBounds(top.removeFromRight(120));
+  title_.setBounds(top.removeFromLeft(96));
+  bypass_->part->setBounds(top.removeFromRight(112));
+  latency_->name.setBounds(top.removeFromLeft(78));
+  latency_->part->setBounds(top.removeFromLeft(184).reduced(0, 1));
+  top.removeFromLeft(8);
   warning_.setBounds(top);
   area.removeFromTop(6);
   graph_.setBounds(area.removeFromTop(232));

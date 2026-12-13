@@ -21,7 +21,6 @@ namespace skulpit {
 namespace {
 constexpr double kModelSr = 16000.0;
 constexpr int kModelHop = 256;
-constexpr int kLeftFrames = 11;
 constexpr int kPhases = 512;  // 再標本化の表の細かさ
 constexpr double kFrameCenter16 = 0.0;  // フレーム k の中心 = k*256 + これ（onnx_step_alignment で確かめた値）
 constexpr float kFmin = 46.875f, kFmax = 2093.75f;
@@ -36,11 +35,12 @@ constexpr int64_t kResults = 256;      // 結果の置き場
 struct OnnxDetector::Impl {
   // 先読みの長さ（prepare で決まる）
   LatencyProfile profile;
+  int left = 11;             // 確定させるフレームより前のフレーム数
   int batch = 8;             // 1 回の推論で確定させるフレーム数
   int window16 = 0;          // 1 回の推論に渡す 16 kHz の標本数
   int64_t run16 = 0;         // 1 回の推論ごとに進む標本数
   // 窓の終わりから見た、確定した最後の結果の時刻（標本数。負）
-  double lastResult16() const { return (kLeftFrames + batch - 1 - path.latencyFrames()) * kModelHop + kFrameCenter16 - window16; }
+  double lastResult16() const { return (left + batch - 1 - path.latencyFrames()) * kModelHop + kFrameCenter16 - window16; }
 
   // ONNX Runtime
   std::optional<Ort::Env> env;
@@ -187,7 +187,7 @@ struct OnnxDetector::Impl {
     }
 
     path.setVoicing(voicing.load(std::memory_order_relaxed));
-    for (int k = kLeftFrames; k < kLeftFrames + batch; ++k) {
+    for (int k = left; k < left + batch; ++k) {
       double e = 1e-10, h = 1e-10;
       for (int i = (k - 1) * kModelHop; i < (k + 1) * kModelHop; ++i) {
         e += audio16[i] * audio16[i] / (2.0 * kModelHop);
@@ -260,7 +260,8 @@ void OnnxDetector::prepare(double sr) {
   m.failed = m.failNext = false;
   m.sr = sr;
   m.batch = std::max(1, m.profile.batch);
-  m.window16 = (kLeftFrames + m.batch + std::max(0, m.profile.right)) * kModelHop;
+  m.left = std::max(1, m.profile.left);
+  m.window16 = (m.left + m.batch + std::max(0, m.profile.right)) * kModelHop;
   m.run16 = static_cast<int64_t>(m.batch) * kModelHop;
   m.path.setLook(std::clamp(m.profile.look, 0, PitchPath::kLook), m.profile.widen);
   m.ratio = sr / kModelSr;
@@ -314,7 +315,7 @@ void OnnxDetector::prepare(double sr) {
     bind(outs[0], m.pitchD, m.pitchOut, m.pitchOutD, m.outPitch);
     bind(outs[1], m.confD, m.confOut, m.confOutD, m.outConf);
     auto lshape = outs[2].GetTensorTypeAndShapeInfo().GetShape();
-    if (m.outFrames < kLeftFrames + m.batch || lshape.back() != PitchPath::kBins) { m.session.reset(); reset(); return; }
+    if (m.outFrames < m.left + m.batch || lshape.back() != PitchPath::kBins) { m.session.reset(); reset(); return; }
     m.logitsOut.assign(static_cast<size_t>(m.outFrames) * PitchPath::kBins, 0.f);
     m.outLogits.emplace(Ort::Value::CreateTensor<float>(*m.mem, m.logitsOut.data(), m.logitsOut.size(), lshape.data(), lshape.size()));
     m.runModel(0, true);  // 内部の作業領域を先に確保させる

@@ -171,7 +171,7 @@ TEST_CASE("plugin_state_roundtrip") {
   juce::MemoryBlock data;
   a.p.getStateInformation(data);
   b.p.setStateInformation(data.getData(), static_cast<int>(data.getSize()));
-  REQUIRE(a.p.getParameters().size() == 15);
+  REQUIRE(a.p.getParameters().size() == 16);
   for (int i = 0; i < a.p.getParameters().size(); ++i) {
     auto *p = a.p.getParameters()[i], *q = b.p.getParameters()[i];
     INFO(p->getName(64));
@@ -251,6 +251,29 @@ TEST_CASE("plugin_big_block_safe") {
   const auto x = voice(2.0);
   const std::vector<std::pair<int, juce::MidiMessage>> notes = {{30000, juce::MidiMessage::noteOn(1, 60, 0.8f)}};
   CHECK(a.play(x, notes) == b.play(x, notes, 8192));
+}
+
+TEST_CASE("plugin_latency_mode_switch") {
+  // 反応の速さを変えると、報告する遅れも変わり、音もその遅れで出る。保存と読み込みでも戻る
+  Rig r;
+  r.set(ids::noMidi, 1);
+  const int slow = r.p.getLatencySamples();
+  r.play(voice(0.5));
+  r.set(ids::latencyMode, 2);
+  juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+  const int fast = r.p.getLatencySamples();
+  INFO("slow " << slow << " fast " << fast);
+  CHECK(fast < 0.05 * kSr);
+  CHECK(slow > 0.8 * kSr);
+  const auto x = voice(1.0);
+  const auto y = r.play(x);
+  CHECK(std::equal(y.begin() + fast + 480, y.end(), x.begin() + 480));
+  juce::MemoryBlock data;
+  r.p.getStateInformation(data);
+  Rig q;
+  q.p.setStateInformation(data.getData(), static_cast<int>(data.getSize()));
+  juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
+  CHECK(q.p.getLatencySamples() == fast);
 }
 
 TEST_CASE("plugin_editor_snapshot") {

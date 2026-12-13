@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 
+#include "skulpit/LatencyProfile.h"
 #include "skulpit/Types.h"
 
 // パラメータの ID。DAW のプロジェクトに保存されるので、以後変えないこと
@@ -9,8 +10,9 @@ inline constexpr const char *shiftMode = "shiftMode", *formantFollow = "formantF
                             *voiceStrength = "voiceStrength", *keepInflection = "keepInflection", *retune = "retune",
                             *octave = "octave", *noMidi = "noMidi", *scaleRoot = "scaleRoot", *scaleType = "scaleType",
                             *bendRange = "bendRange", *voiceGain = "voiceGain", *residualGain = "residualGain",
-                            *limiter = "limiter", *bypass = "bypass";
+                            *limiter = "limiter", *bypass = "bypass", *latencyMode = "latencyMode";
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+skulpit::LatencyMode readLatencyMode(const juce::AudioProcessorValueTreeState&);
 skulpit::Params readParams(const juce::AudioProcessorValueTreeState&);  // 音声スレッドから呼んでよい

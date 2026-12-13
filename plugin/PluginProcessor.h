@@ -8,9 +8,12 @@
 #include "skulpit/Engine.h"
 
 // DAW と Engine の間をつなぐ。音の計算はすべて Engine が行う
-class SkulpitProcessor : public juce::AudioProcessor {
+class SkulpitProcessor : public juce::AudioProcessor,
+                         private juce::AudioProcessorValueTreeState::Listener,
+                         private juce::AsyncUpdater {
 public:
   SkulpitProcessor();
+  ~SkulpitProcessor() override;
 
   void prepareToPlay(double sampleRate, int maximumBlock) override;
   void releaseResources() override {}
@@ -45,11 +48,16 @@ public:
 private:
   void run(juce::AudioBuffer<float>&, const juce::MidiBuffer&, bool bypassed);
   void restart();
+  void parameterChanged(const juce::String&, float) override { triggerAsyncUpdate(); }
+  void handleAsyncUpdate() override;  // 反応の速さが変わったので、準備をやり直す
 
   skulpit::Engine engine_;
   juce::AudioParameterBool* bypass_ = nullptr;
   std::atomic<bool> resetWanted_{false}, usingModel_{false};
   bool wasPlaying_ = false;
+  skulpit::LatencyMode latencyMode_ = skulpit::LatencyMode::Quality;  // いま準備してある設定
+  double rate_ = 48000.0;  // 準備したときの値
+  int block_ = 512;
   int channels_ = 0;  // 準備したチャンネル数。0 はまだ準備していない
   // バイパス用：遅れをそろえた元の音
   static constexpr int kChunk = 512;  // 中で区切って処理する長さ（遅れより十分短い）

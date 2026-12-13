@@ -27,7 +27,7 @@ const char* kUsage =
     "  [--sine-period 4] [--note <midi note>] [--midi <file.mid>]\n"
     "  [--shift psola|stretch|world] [--formant-follow 0..1]\n"
     "  [--formant none|true] [--keep-inflection 0..1] [--voice-strength 0..1]\n"
-    "  [--voice-gain <dB>] [--residual-gain <dB>]\n"
+    "  [--voice-gain <dB>] [--residual-gain <dB>] [--latency quality|low|live]\n"
     "  [--level <rms dB>] [--block 512] [--model <onnx>]\n";
 
 struct Wav { unsigned channels = 0; unsigned sr = 0; std::vector<float> data; };  // インターリーブ
@@ -169,10 +169,10 @@ int runCli(const std::vector<std::string>& args) {
     const std::string key = kv.substr(0, eq);
     const double v = std::stod(kv.substr(eq + 1));
     auto n = [&](const char* name, auto& field) { if (key == name) field = static_cast<std::decay_t<decltype(field)>>(v); };
-    n("model", profile.model); n("batch", profile.batch); n("right", profile.right); n("look", profile.look); n("widen", profile.widen);
+    n("model", profile.model); n("batch", profile.batch); n("left", profile.left); n("right", profile.right); n("look", profile.look); n("widen", profile.widen);
     n("slack", profile.slackSec); n("yinlook", profile.yinLookSec); n("smooth", profile.smootherLook); n("gap", profile.maxGap);
     n("minvoiced", profile.minVoiced); n("stretch", profile.stretch); n("world", profile.world); n("shift", profile.shiftSec);
-    n("anchor", profile.anchorSec);
+    n("anchor", profile.anchorSec); n("live", profile.liveSec);
   }
 
   const std::string target = get("target", "sine");
