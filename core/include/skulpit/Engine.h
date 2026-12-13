@@ -63,7 +63,7 @@ private:
     }
   };
   // ratio：声ごとの高さの比率（0 は鳴らさない）。targetHz：最初に鳴っている声の目標
-  struct HopInfo { float srcHz = 0.f, targetHz = 0.f; std::array<float, kVoices> ratio{}; bool voiced = false, lowOnly = false; };  // voiced：動かす声の区間。lowOnly：低域だけ動かす
+  struct HopInfo { float srcHz = 0.f, targetHz = 0.f; std::array<float, kVoices> ratio{}; bool voiced = false, lowOnly = false, hiss = false; };  // hiss：サ行などの高い雑音が主。voiced：動かす声の区間。lowOnly：低域だけ動かす
   static constexpr int kRing = 1024;  // hops_ の長さ（シフトの出力の遅れ / kHop より長いこと）
 
   // 2 次の IIR フィルタ

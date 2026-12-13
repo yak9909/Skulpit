@@ -32,11 +32,15 @@ private:
   float fixedNote_ = 60.f;
   float sineCenter_ = 60.f, sineDepth_ = 0.f, sinePeriod_ = 4.f;
   double time_ = 0.0;
-  std::array<int, 16> stack_{};  // 押されているノート（押した順）
+  struct Held { int note = 0; int id = 0; };  // id：押すたびに変わる番号（同じ高さの弾き直しを見分ける）
+  std::array<Held, 16> stack_{};  // 押されているノート（押した順）
+  int nextId_ = 1;
   int held_ = 0;
   float bend_ = 0.f;
   float center_ = 0.f;   // src の半音のなめらかな値
-  struct Voice { bool on = false; int note = -1; float current = 0.f; };  // current：一次遅れで動く基準の音。note -1 は MIDI 以外
+  struct Voice { bool on = false; int note = -1, id = 0; float current = 0.f; double age = -1.0; };  // current：一次遅れで動く基準の音。note -1 は MIDI 以外。
+  // age：ノートの中で声が始まってからの秒数（負ならまだ始まっていない）
+  float expression(const Voice& v, const Params& p) const;  // ビブラートとしゃくりで動く量（半音）
   std::array<Voice, kVoices> voices_{};
   bool voicedPrev_ = false;
 };

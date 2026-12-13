@@ -129,6 +129,12 @@ SkulpitEditor::SkulpitEditor(SkulpitProcessor& p) : AudioProcessorEditor(p), pro
   strength_ = &knob(ids::voiceStrength, "どこまでを声として動かすかです。元の声が残るときは上げ、サ行や雑音まで動くときは下げます。");
   voice_ = &knob(ids::voiceGain, "高さを動かした声の音量です。");
   rest_ = &knob(ids::residualGain, "動かさない音（サ行・息・雑音）の音量です。");
+  sibilance_ = &knob(ids::sibilance, "サ行など、高い「シー」という音だけの音量です。「声以外の音量」に重ねて効きます。");
+  vibrato_ = &knob(ids::vibrato, "伸ばした音を揺らす深さです。0 で揺らしません。");
+  vibratoRate_ = &knob(ids::vibratoRate, "1 秒に何回揺らすかです。");
+  vibratoDelay_ = &knob(ids::vibratoDelay, "ノートの中で声が始まってから、揺れ始めるまでの時間です。");
+  scoop_ = &knob(ids::scoop, "ノートの頭を、この分だけ低い音から始めて、目標まですくい上げます。0 で使いません。");
+  scoopTime_ = &knob(ids::scoopTime, "すくい上げるのにかける時間です。");
   limiter_ = &toggle(ids::limiter, "動かした声が大きくなりすぎて割れるのを防ぎます。");
   bypass_ = &toggle(ids::bypass, "補正せず、元の音をそのまま出します。");
 
@@ -141,7 +147,7 @@ SkulpitEditor::SkulpitEditor(SkulpitProcessor& p) : AudioProcessorEditor(p), pro
   warning_.setColour(juce::Label::textColourId, style::warn);
   addChildComponent(warning_);
   addAndMakeVisible(graph_);
-  setSize(720, 480);
+  setSize(720, 620);
   timerCallback();
   startTimerHz(30);
 }
@@ -208,36 +214,36 @@ void SkulpitEditor::resized() {
     c.part->setBounds(r.removeFromTop(26).reduced(2, 0));
   };
   constexpr int gap = 8;
-  auto pitch = panel("高さ", area.removeFromLeft(266));
+  auto lower = area.removeFromBottom(132);
+  area.removeFromBottom(gap);
+  auto pitch = panel("高さ", area.removeFromLeft(300));
   area.removeFromLeft(gap);
-  auto shift = panel("動かし方", area.removeFromLeft(186));
+  auto shift = panel("動かし方", area.removeFromLeft(226));
   area.removeFromLeft(gap);
-  auto voice = panel("声の判定", area.removeFromLeft(96));
-  area.removeFromLeft(gap);
-  auto level = panel("音量", area);
+  auto voice = panel("声の判定", area);
+  auto sing = panel("歌い方", lower.removeFromLeft(394));
+  lower.removeFromLeft(gap);
+  auto level = panel("音量", lower);
 
-  auto row = pitch.removeFromTop(100);
-  const int w = row.getWidth() / 4;
-  for (auto* c : {octave_, retune_, inflection_, bend_}) place(*c, row.removeFromLeft(w));
+  auto knobs = [&](juce::Rectangle<int> r, std::initializer_list<Control*> list) {
+    const int w = r.getWidth() / static_cast<int>(list.size());
+    for (auto* c : list) place(*c, r.removeFromLeft(w));
+  };
+  knobs(pitch.removeFromTop(100), {octave_, retune_, inflection_, bend_});
   pitch.removeFromTop(6);
-  row = pitch.removeFromTop(46);
-  placeCombo(*noMidi_, row.removeFromLeft(112));
-  placeCombo(*root_, row.removeFromLeft(50));
+  auto row = pitch.removeFromTop(46);
+  placeCombo(*noMidi_, row.removeFromLeft(124));
+  placeCombo(*root_, row.removeFromLeft(54));
   placeCombo(*scale_, row);
   pitch.removeFromTop(2);
-  placeCombo(*overlap_, pitch.removeFromTop(46).removeFromLeft(162));
+  placeCombo(*overlap_, pitch.removeFromTop(46).removeFromLeft(178));
 
-  row = shift.removeFromTop(100);
-  place(*follow_, row.removeFromLeft(row.getWidth() / 2));
-  place(*shift_, row);
+  knobs(shift.removeFromTop(100), {follow_, shift_});
   shift.removeFromTop(6);
   placeCombo(*mode_, shift.removeFromTop(46));
+  knobs(voice.removeFromTop(100), {strength_});
 
-  place(*strength_, voice.removeFromTop(100));
-
-  row = level.removeFromTop(100);
-  place(*voice_, row.removeFromLeft(row.getWidth() / 2));
-  place(*rest_, row);
-  level.removeFromTop(20);
-  limiter_->part->setBounds(level.removeFromTop(26));
+  knobs(sing, {vibrato_, vibratoRate_, vibratoDelay_, scoop_, scoopTime_});
+  limiter_->part->setBounds(level.removeFromRight(112).withSizeKeepingCentre(112, 26));
+  knobs(level, {voice_, rest_, sibilance_});
 }

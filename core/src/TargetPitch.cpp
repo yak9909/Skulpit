@@ -6,6 +6,10 @@
 
 namespace skulpit {
 
+namespace {
+constexpr double kVibratoGrowSec = 0.3;  // ビブラートが決めた深さになるまでの時間
+} // namespace
+
 float snapToScale(float midiNote, int root, uint16_t mask) {
   if ((mask & 0x0FFF) == 0) return midiNote;
   const int base = static_cast<int>(std::floor(midiNote));
@@ -45,13 +49,13 @@ void TargetPitch::noteOn(int note) {
     std::copy(stack_.begin() + 1, stack_.end(), stack_.begin());
     --held_;
   }
-  stack_[held_++] = note;
+  stack_[held_++] = {note, nextId_++};
 }
 
 void TargetPitch::noteOff(int note) {
   int w = 0;
   for (int i = 0; i < held_; ++i)
-    if (stack_[i] != note) stack_[w++] = stack_[i];
+    if (stack_[i].note != note) stack_[w++] = stack_[i];
   held_ = w;
 }
 
@@ -63,10 +67,25 @@ float TargetPitch::next(float srcHz, const Params& p) {
   return *std::max_element(out.begin(), out.end());
 }
 
+float TargetPitch::expression(const Voice& v, const Params& p) const {
+  float off = 0.f;
+  if (p.scoopSemis > 0.f && p.scoopMs > 0.f) {
+    const float u = std::min(1.f, static_cast<float>(v.age) * 1000.f / p.scoopMs);
+    off -= p.scoopSemis * (1.f - u * u * (3.f - 2.f * u));
+  }
+  const double t = v.age - p.vibratoDelayMs / 1000.0;
+  if (p.vibratoSemis > 0.f && t > 0.0) {
+    const double grow = std::min(1.0, t / kVibratoGrowSec);  // だんだん深くする
+    off += static_cast<float>(p.vibratoSemis * grow * std::sin(2.0 * std::numbers::pi * p.vibratoHz * t));
+  }
+  return off;
+}
+
 void TargetPitch::next(float srcHz, const Params& p, std::array<float, kVoices>& out) {
   out.fill(0.f);
   const double t = time_;
   time_ += frameSec_;
+  for (Voice& v : voices_) if (v.on && v.age >= 0.0) v.age += frameSec_;  // 子音で途切れている間も進める
   if (srcHz <= 0.f) { voicedPrev_ = false; return; }
 
   const float src = hzToMidi(srcHz);
@@ -75,9 +94,9 @@ void TargetPitch::next(float srcHz, const Params& p, std::array<float, kVoices>&
   center_ = voicedPrev_ ? center_ + a * (src - center_) : src;
 
   // 鳴らす音を決める。MIDI 以外では、note が -1 の 1 音だけ
-  std::array<int, kVoices> want;
+  std::array<Held, kVoices> want;
   int count = 1;
-  want[0] = -1;
+  want[0] = {-1, 0};
   float base = 0.f;
   const bool midi = source_ == TargetSource::Midi && held_ > 0;
   if (midi) {
@@ -97,19 +116,25 @@ void TargetPitch::next(float srcHz, const Params& p, std::array<float, kVoices>&
   // 離された音の声を空け、新しい音を割り当てる。いま空いた声を優先して、高さをなめらかに受け継ぐ
   std::array<bool, kVoices> freed{}, fresh{};
   for (size_t v = 0; v < voices_.size(); ++v)
-    if (voices_[v].on && std::find(want.begin(), want.begin() + count, voices_[v].note) == want.begin() + count) {
+    if (voices_[v].on && std::none_of(want.begin(), want.begin() + count, [&](const Held& h) { return h.note == voices_[v].note; })) {
       voices_[v].on = false;
       freed[v] = true;
     }
   for (int i = 0; i < count; ++i) {
-    const int note = want[static_cast<size_t>(i)];
-    if (std::any_of(voices_.begin(), voices_.end(), [&](const Voice& v) { return v.on && v.note == note; })) continue;
+    const Held& h = want[static_cast<size_t>(i)];
+    const auto same = std::find_if(voices_.begin(), voices_.end(), [&](const Voice& v) { return v.on && v.note == h.note; });
+    if (same != voices_.end()) {
+      if (same->id != h.id) { same->id = h.id; same->age = -1.0; }  // 同じ高さの弾き直し
+      continue;
+    }
     size_t at = voices_.size();
     for (size_t v = voices_.size(); v-- > 0;) if (!voices_[v].on && (at == voices_.size() || freed[v] >= freed[at])) at = v;
     if (at == voices_.size()) continue;
     fresh[at] = !freed[at];
     voices_[at].on = true;
-    voices_[at].note = note;
+    voices_[at].note = h.note;
+    voices_[at].id = h.id;
+    voices_[at].age = -1.0;
   }
 
   const float r = p.retuneMs > 0.f ? static_cast<float>(1.0 - std::exp(-frameSec_ / (p.retuneMs / 1000.0))) : 1.f;
@@ -120,7 +145,9 @@ void TargetPitch::next(float srcHz, const Params& p, std::array<float, kVoices>&
     to += 12.f * static_cast<float>(p.octaveShift);
     if (!voicedPrev_ || fresh[v] || p.retuneMs <= 0.f) o.current = to;
     else o.current += r * (to - o.current);
-    out[v] = midiToHz(o.current + p.keepInflection * (src - center_));
+    // MIDI でないときは、声が始まるたびに新しいノートとみなす
+    if (o.age < 0.0 || (o.note < 0 && !voicedPrev_)) o.age = 0.0;
+    out[v] = midiToHz(o.current + p.keepInflection * (src - center_) + expression(o, p));
   }
   voicedPrev_ = true;
 }

@@ -51,6 +51,11 @@ struct Params {
   int   scaleRoot = 0;             // 0 = C
   uint16_t scaleMask = 0x0FFF;     // 12 ビット。0x0FFF = クロマチック、0x0AB5 = メジャー
   float pitchBendRangeSemis = 2.0f;
+  float sibilanceGainDb = 0.0f;    // サ行などの高い雑音の音量（residualGainDb に重ねて掛かる）
+  // ビブラート：ノートの中で声が始まって vibratoDelayMs たってから、±vibratoSemis 半音で揺らす
+  float vibratoSemis = 0.0f, vibratoHz = 5.5f, vibratoDelayMs = 300.0f;
+  // しゃくり：ノートの頭を scoopSemis 半音下から始め、scoopMs かけて目標へ上げる
+  float scoopSemis = 0.0f, scoopMs = 120.0f;
   bool chords = true;              // 同時に押されたノートを全部鳴らす。false なら最後の音だけ
 };
 

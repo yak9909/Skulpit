@@ -17,6 +17,7 @@ constexpr float kEdgeMismatch = 0.8f, kEdgeMismatchMax = 0.6f;  // 「声とし�
 constexpr float kEdgeFloor = 0.0063f;  // 声の低域の大きさの目安より 22 dB 以上小さければ、声とみなさない
 constexpr float kHissShare = 0.5f;     // 3 kHz より上の割合がこれを超えたら、高域はサ行などとみなして動かさない
 constexpr float kHissMismatch = 0.65f, kHissStrength = 0.5f;  // 強さ 0.5 のときの値と、強さによる動き。 高域の大きさの動きに、声の周期がこれ以上合わなければサ行などの雑音
+constexpr float kHissFloor = 1e-6f;    // これ（-60 dBFS）より小さい雑音は、サ行とみなさない
 constexpr double kSplitHz = 3000.0;    // 低域だけ動かすときの境目
 constexpr int kWarmLatencies = 2;       // 方式を替えるとき、新しいほうを裏で動かす長さ（シフトの遅れの何倍か）
 } // namespace
@@ -465,6 +466,12 @@ void Engine::processHop() {
       if (!h.voiced) h.targetHz = targets[v];
       h.voiced = true;  // 目標が 1 つも無い（Bypass）声は、元の音のまま通す
     }
+    HopPower w;
+    for (int64_t k = std::max<int64_t>(0, j - 3); k <= std::min(j + 3, hopCount_ - 1); ++k) {
+      const HopPower& q = power_[static_cast<size_t>(k) & (power_.size() - 1)];
+      w.all += q.all; w.high += q.high;
+    }
+    h.hiss = w.high > kHissShare * w.all && w.all > kHissFloor * 7 * kHop;
     hops_[static_cast<size_t>(j % kRing)] = h;
     lastFrame_ = pf;
     lastLowOnly_ = h.lowOnly;
@@ -488,7 +495,7 @@ void Engine::processHop() {
   const int turn = shiftLatency_ % kHop;
   // gate_ は全帯域、lowGate_ は低域の切り替え。サ行に声が重なる所では低域だけを動かす
   float gateTarget = 0.f, lowTarget = 0.f, restTarget = 1.f;
-  const float rest = dbToGain(p.residualGainDb);
+  const float rest = dbToGain(p.residualGainDb), hiss = dbToGain(p.sibilanceGainDb);
   auto aim = [&](int64_t frame) {
     // 低域だけにするかは、前後の有声フレームの多数決で決める（細かい切り替わりを防ぐ）
     int lowVotes = 0, votes = 0;
@@ -501,7 +508,9 @@ void Engine::processHop() {
     const HopInfo& h = hopAt(frame);
     gateTarget = h.voiced && full ? 1.f : 0.f;
     lowTarget = h.voiced ? 1.f : 0.f;
-    restTarget = h.srcHz > 0.f && full ? 1.f : rest;  // 目標が無くてそのまま通す声は、声以外に数えない
+    int hissVotes = 0;
+    for (int64_t k = frame - 2; k <= frame + 2; ++k) hissVotes += hopAt(k).hiss;
+    restTarget = h.srcHz > 0.f && full ? 1.f : hissVotes >= 3 ? rest * hiss : rest;  // 目標が無くてそのまま通す声は、声以外に数えない
   };
   aim(jo - 1);
   {

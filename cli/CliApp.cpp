@@ -29,6 +29,8 @@ const char* kUsage =
     "  [--formant none|true] [--keep-inflection 0..1] [--voice-strength 0..1]\n"
     "  [--voice-gain <dB>] [--residual-gain <dB>] [--latency quality|low|live]\n"
     "  [--overlap chord|last]\n"
+    "  [--vibrato <semitones>] [--vibrato-rate <Hz>] [--vibrato-delay <ms>] [--scoop <semitones>] [--scoop-time <ms>]\n"
+    "  [--sibilance-gain <dB>]\n"
     "  [--level <rms dB>] [--block 512] [--model <onnx>]\n";
 
 struct Wav { unsigned channels = 0; unsigned sr = 0; std::vector<float> data; };  // インターリーブ
@@ -132,6 +134,12 @@ int runCli(const std::vector<std::string>& args) {
   p.formantFollow = std::clamp(std::stof(get("formant-follow", "0")), 0.f, 1.f);
   p.keepInflection = std::stof(get("keep-inflection", "0"));
   p.voiceStrength = std::clamp(std::stof(get("voice-strength", "0.5")), 0.f, 1.f);
+  p.vibratoSemis = std::stof(get("vibrato", "0"));
+  p.vibratoHz = std::stof(get("vibrato-rate", "5.5"));
+  p.vibratoDelayMs = std::stof(get("vibrato-delay", "300"));
+  p.scoopSemis = std::stof(get("scoop", "0"));
+  p.scoopMs = std::stof(get("scoop-time", "120"));
+  p.sibilanceGainDb = std::stof(get("sibilance-gain", "0"));
   p.chords = get("overlap", "chord") != "last";
   p.voiceGainDb = std::stof(get("voice-gain", "0"));
   p.residualGainDb = std::stof(get("residual-gain", "0"));

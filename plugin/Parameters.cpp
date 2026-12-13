@@ -32,6 +32,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
   l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{ids::limiter, 1}, u8("音割れ防止"), true));
   l.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{ids::bypass, 1}, u8("バイパス"), false));
   choice(ids::overlap, "重なったノート", {u8("和音で鳴らす"), u8("最後の音だけ")}, 0);
+  add(ids::vibrato, "ビブラートの深さ", {0.f, 2.f, 0.01f}, 0.f, "半音");
+  add(ids::vibratoRate, "ビブラートの速さ", {2.f, 10.f, 0.1f}, 5.5f, "Hz");
+  add(ids::vibratoDelay, "揺れ始めるまで", {0.f, 2000.f, 10.f, 0.5f}, 300.f, "ms");
+  add(ids::scoop, "しゃくりの深さ", {0.f, 12.f, 0.1f}, 0.f, "半音");
+  add(ids::scoopTime, "しゃくりの長さ", {20.f, 1000.f, 5.f, 0.5f}, 120.f, "ms");
+  add(ids::sibilance, "サ行の音量", {-24.f, 12.f, 0.1f}, 0.f, "dB");
   // 変えると準備をやり直すので、オートメーションはできない。並びは skulpit::LatencyMode と同じ
   l.add(std::make_unique<juce::AudioParameterChoice>(
       juce::ParameterID{ids::latencyMode, 1}, u8("反応の速さ"),
@@ -62,6 +68,12 @@ skulpit::Params readParams(const juce::AudioProcessorValueTreeState& s) {
   p.voiceGainDb = v(ids::voiceGain);
   p.residualGainDb = v(ids::residualGain);
   p.limiter = v(ids::limiter) > 0.5f;
+  p.vibratoSemis = v(ids::vibrato);
+  p.vibratoHz = v(ids::vibratoRate);
+  p.vibratoDelayMs = v(ids::vibratoDelay);
+  p.scoopSemis = v(ids::scoop);
+  p.scoopMs = v(ids::scoopTime);
+  p.sibilanceGainDb = v(ids::sibilance);
   p.chords = index(ids::overlap, 2) == 0;
   return p;
 }
