@@ -63,7 +63,7 @@ private:
   // いま準備してある設定
   struct Setup {
     skulpit::LatencyMode latency = skulpit::LatencyMode::Quality;
-    bool cached = false, silent = false;  // キャッシュを再生するか、無い所を無音にするか
+    bool cached = false;  // キャッシュを再生する（エンジンは止め、録音していない所は無音）
     bool operator==(const Setup&) const = default;
   };
   Setup wantedSetup() const;

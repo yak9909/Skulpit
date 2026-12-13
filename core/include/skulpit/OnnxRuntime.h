@@ -9,6 +9,10 @@ namespace skulpit {
 bool initOnnxRuntime(const std::filesystem::path& dll);
 std::filesystem::path onnxRuntimePath();  // 使っている DLL の場所。まだ読んでいなければ空
 
+// 自前のスレッドの頭で呼ぶ。非正規化数を 0 として扱い、background なら優先度を最も低くする
+// （DAW の音の処理や画面を邪魔しないように）
+void setupWorkerThread(bool background);
+
 // このコードが入っているファイル（exe か vst3）のあるフォルダ
 std::filesystem::path moduleFolder();
 

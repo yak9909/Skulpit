@@ -9,7 +9,6 @@ juce::Colour colourOf(Cache::State s) {
   switch (s) {
     case Cache::State::Ready: return style::ready;
     case Cache::State::Waiting: return style::waiting;
-    case Cache::State::Changed: return style::changed;
     default: return style::graphBack;
   }
 }
@@ -26,11 +25,11 @@ void CacheStrip::paint(juce::Graphics& g) {
   if (cache_.sampleRate() <= 0) return;
   const double span = static_cast<double>(spanOf(cache_));
   const int width = getWidth() - 4;
-  // 1 画素に何ページも重なるときは、いちばん注意が要る状態を出す（変更あり ＞ 作っている途中 ＞ 使える）
+  // 1 画素に何ページも重なるときは、レンダリング中を優先して出す
   for (int x = 0; x < width && cache_.lastPage() >= 0; ++x) {
     const auto from = static_cast<juce::int64>(x * span / width), to = juce::jmax(from + 1, static_cast<juce::int64>((x + 1) * span / width));
     auto worst = Cache::State::Empty;
-    const auto rank = [](Cache::State s) { return s == Cache::State::Changed ? 3 : s == Cache::State::Waiting ? 2 : s == Cache::State::Ready ? 1 : 0; };
+    const auto rank = [](Cache::State s) { return s == Cache::State::Waiting ? 2 : s == Cache::State::Ready ? 1 : 0; };
     for (auto i = from; i < to; ++i)
       if (const auto s = cache_.state(i); rank(s) > rank(worst)) worst = s;
     if (worst == Cache::State::Empty) continue;
@@ -47,16 +46,15 @@ void CacheStrip::paint(juce::Graphics& g) {
 }
 
 juce::String CacheStrip::summary() const {
-  if (cache_.lastPage() < 0) return u8("まだ録音していません");
-  int counts[4] = {};
+  if (cache_.lastPage() < 0) return u8("未録音");
+  int counts[3] = {};
   for (auto i = cache_.firstPage(); i <= cache_.lastPage(); ++i) ++counts[static_cast<int>(cache_.state(i))];
   auto time = [&](int pages) {
     const int sec = juce::roundToInt(pages * Cache::kPage / cache_.sampleRate());
     return juce::String(sec / 60) + ":" + juce::String(sec % 60).paddedLeft('0', 2);
   };
-  auto text = u8("使える ") + time(counts[2]);
-  if (counts[1] > 0) text += u8("　作成中 ") + time(counts[1]);
-  if (counts[3] > 0) text += u8("　変更あり ") + time(counts[3]);
-  if (cache_.full()) text += u8("　いっぱいです");
+  auto text = u8("再生可 ") + time(counts[2]);
+  if (counts[1] > 0) text += u8("　レンダリング中 ") + time(counts[1]);
+  if (cache_.full()) text += u8("　容量いっぱい（最大 15 分）");
   return text;
 }

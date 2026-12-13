@@ -14,8 +14,12 @@ public:
   void setSampleRate(double sr);
   void add(const skulpit::HistoryPoint* points, int count);
   void paint(juce::Graphics&) override;
+  void resized() override;
 
 private:
+  static constexpr float kLeft = 34.f;  // 目盛りの文字の幅
+  void drawGrid();
+  juce::Image grid_;
   std::vector<skulpit::HistoryPoint> ring_;
   size_t next_ = 0;  // 次に書く所＝いちばん古い点
 };

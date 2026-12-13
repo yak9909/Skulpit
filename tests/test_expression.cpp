@@ -63,6 +63,28 @@ TEST_CASE("vibrato_survives_consonant_and_restarts_per_note") {
   for (float n : v) REQUIRE(std::abs(n - 60.f) < 1e-3f);
 }
 
+TEST_CASE("legato_keeps_expression_across_overlapping_notes") {
+  // モノはノートが変わるたびにビブラートをかけ直す。レガートは、重なって移ったときは続ける
+  for (const bool legato : {false, true}) {
+    auto t = make();
+    Params p;
+    p.retuneMs = 0;
+    p.vibratoSemis = 0.5f;
+    p.vibratoDelayMs = 300;
+    p.legato = legato;
+    t.noteOn(60);
+    advance(t, p, 1.0);
+    t.noteOn(64);  // 60 を押したまま
+    advance(t, p, 0.01);
+    t.noteOff(60);
+    const auto v = advance(t, p, 0.25);
+    const float range = *std::max_element(v.begin(), v.end()) - *std::min_element(v.begin(), v.end());
+    INFO("legato " << legato << " range " << range);
+    CHECK((legato ? range > 0.5f : range < 1e-3f));
+    CHECK(std::abs(v.front() - 64.f) < 0.6f);
+  }
+}
+
 TEST_CASE("scoop_rises_into_each_note") {
   auto t = make();
   Params p;

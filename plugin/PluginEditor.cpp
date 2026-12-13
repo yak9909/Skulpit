@@ -118,37 +118,36 @@ SkulpitEditor::Control& SkulpitEditor::toggle(const char* id, const char* help) 
 
 SkulpitEditor::SkulpitEditor(SkulpitProcessor& p) : AudioProcessorEditor(p), proc_(p), strip_(p.cache()) {
   setLookAndFeel(&look_);
-  octave_ = &knob(ids::octave, "合わせる高さ全体を、オクターブ単位でずらします。");
-  retune_ = &knob(ids::retune, "高さが次の音へ移る速さです。0 にすると、一瞬で切り替わります。");
-  inflection_ = &knob(ids::keepInflection, "元の声の上がり下がりをどれだけ残すかです。0 で平ら、100 で元の揺れのまま。");
-  bend_ = &knob(ids::bendRange, "ピッチベンドをいっぱいに動かしたときに、高さが動く幅です。");
-  noMidi_ = &combo(ids::noMidi, "MIDI ノートが鳴っていない間の動きです。「そのまま通す」なら元の音のままです。");
-  overlap_ = &combo(ids::overlap, "ノートが同時に鳴っているとき、全部を和音で鳴らすか（6 音まで）、最後の音だけにするかです。");
-  root_ = &combo(ids::scaleRoot, "音階の始まりの音です。");
-  scale_ = &combo(ids::scaleType, "ノートがないとき、この音階のいちばん近い音に合わせます。");
-  mode_ = &combo(ids::shiftMode, "高さの動かし方です。迷ったら「波を並べ直す」のままにしてください。");
-  follow_ = &knob(ids::formantFollow, "声の質感を、高さと一緒に動かす割合です。0 で元の声の質感のまま。");
-  shift_ = &knob(ids::formantShift, "声の質感だけを上下させます。下げると太く、上げると細く聞こえます。");
-  strength_ = &knob(ids::voiceStrength, "どこまでを声として動かすかです。元の声が残るときは上げ、サ行や雑音まで動くときは下げます。");
-  voice_ = &knob(ids::voiceGain, "高さを動かした声の音量です。");
-  rest_ = &knob(ids::residualGain, "動かさない音（サ行・息・雑音）の音量です。");
-  sibilance_ = &knob(ids::sibilance, "サ行など、高い「シー」という音だけの音量です。「声以外の音量」に重ねて効きます。");
-  vibrato_ = &knob(ids::vibrato, "伸ばした音を揺らす深さです。0 で揺らしません。");
-  vibratoRate_ = &knob(ids::vibratoRate, "1 秒に何回揺らすかです。");
-  vibratoDelay_ = &knob(ids::vibratoDelay, "ノートの中で声が始まってから、揺れ始めるまでの時間です。");
-  scoop_ = &knob(ids::scoop, "ノートの頭を、この分だけ低い音から始めて、目標まですくい上げます。0 で使いません。");
-  scoopTime_ = &knob(ids::scoopTime, "すくい上げるのにかける時間です。");
-  limiter_ = &toggle(ids::limiter, "動かした声が大きくなりすぎて割れるのを防ぎます。");
-  bypass_ = &toggle(ids::bypass, "補正せず、元の音をそのまま出します。");
+  octave_ = &knob(ids::octave, "ターゲットのピッチ全体を、オクターブ単位で上下させます。");
+  retune_ = &knob(ids::retune, "次のノートへピッチが移るまでの時間です。0 ms で瞬時に切り替わります。");
+  inflection_ = &knob(ids::keepInflection, "元の声のピッチの揺れ（抑揚）を残す量です。0% でフラット、100% で元の揺れのまま。");
+  bend_ = &knob(ids::bendRange, "ピッチベンドを最大まで動かしたときの幅です。");
+  noMidi_ = &combo(ids::noMidi, "MIDI ノートがない間の動作です。「スルー」は原音のまま、「スケール補正」はキーとスケールの最寄りの音に合わせます。");
+  overlap_ = &combo(ids::overlap, "ポリ：重なったノートを和音で鳴らします（16 ボイスまで）。モノ：最後に押したノートだけ。レガート：モノと同じで、ノートが重なって移るときはしゃくりとビブラートをかけ直しません。");
+  root_ = &combo(ids::scaleRoot, "スケール補正のキーです。");
+  scale_ = &combo(ids::scaleType, "スケール補正で使うスケールです。");
+  mode_ = &combo(ids::shiftMode, "ピッチシフトのアルゴリズムです。PSOLA：波形を周期ごとに並べ直す（標準）。Stretch：周波数領域で動かす。WORLD：分析して再合成する。");
+  follow_ = &knob(ids::formantFollow, "フォルマントをピッチと一緒に動かす割合です。0% でフォルマントを保ちます（ケロらない）。");
+  shift_ = &knob(ids::formantShift, "フォルマントだけを上下させます。下げると太く、上げると細くなります。");
+  strength_ = &knob(ids::voiceStrength, "どこまでを有声音（ピッチを動かす所）とみなすかです。原音が残るときは上げ、歯擦音やノイズまで動くときは下げます。");
+  voice_ = &knob(ids::voiceGain, "ピッチを動かした有声部のゲインです。");
+  rest_ = &knob(ids::residualGain, "動かさない無声部（子音・息・ノイズ）のゲインです。");
+  sibilance_ = &knob(ids::sibilance, "歯擦音（サ行などの「シー」という音）だけのゲインです。無声部ゲインに重ねて効きます。");
+  vibrato_ = &knob(ids::vibrato, "ビブラートの深さです。0 でオフ。");
+  vibratoRate_ = &knob(ids::vibratoRate, "ビブラートの速さです。");
+  vibratoDelay_ = &knob(ids::vibratoDelay, "ノートの中で声が出てから、ビブラートがかかり始めるまでの時間です。");
+  scoop_ = &knob(ids::scoop, "ノートの頭を、この分だけ低いピッチから始めてしゃくり上げます。0 でオフ。");
+  scoopTime_ = &knob(ids::scoopTime, "しゃくり上げにかける時間です。");
+  limiter_ = &toggle(ids::limiter, "ピッチを動かした音のピークが -1 dBFS か原音のピークを超えたときだけ、そこを下げます。原音そのものには掛かりません。");
+  bypass_ = &toggle(ids::bypass, "補正せず、原音をそのまま出します。");
 
-  latency_ = &combo(ids::latencyMode, "操作してから音に出るまでの時間です。編集中は短く、仕上げと書き出しは「高品質」がおすすめです。");
+  latency_ = &combo(ids::latencyMode, "レイテンシーです。編集中は短く、仕上げと書き出しは「高品質」がおすすめです。");
 
-  cacheMode_ = &combo(ids::cacheMode, "「録音する」で再生すると、高品質の音を裏で作ってためます。「キャッシュを再生」で、それを遅れなしで鳴らします。");
-  cacheGap_ = &combo(ids::cacheGap, "キャッシュがない所や、元の音が変わった所で鳴らす音です。");
-  strip_.setTooltip(u8("緑＝使える、青＝作っている途中、赤＝元の音かノートが変わった、暗い色＝録音していない"));
+  cacheMode_ = &combo(ids::cacheMode, "録音：再生した所の素材と MIDI を記録し、高品質の音を裏でレンダリングします。再生：その音をレイテンシー 0 で鳴らします（録音していない所は無音）。");
+  strip_.setTooltip(u8("緑＝再生できる、青＝レンダリング中、暗い色＝未録音"));
   addAndMakeVisible(strip_);
-  clear_.setButtonText(u8("全部消す"));
-  clear_.setTooltip(u8("ためた録音とキャッシュを全部消します。元の素材や MIDI は消えません。"));
+  clear_.setButtonText(u8("クリア"));
+  clear_.setTooltip(u8("録音とキャッシュを全部消します。元の素材や MIDI は消えません。"));
   clear_.onClick = [this] { proc_.clearCache(); };
   addAndMakeVisible(clear_);
   cacheText_.setFont(style::font(13.f));
@@ -176,11 +175,13 @@ void SkulpitEditor::timerCallback() {
   for (int n; (n = proc_.history().pop(buf, 512)) > 0;) graph_.add(buf, n);
   const auto cacheMode = readCacheMode(proc_.state);
   const bool playing = cacheMode == CacheMode::Play;
-  cacheText_.setText(proc_.positionMissing() && cacheMode != CacheMode::Off ? u8("DAW から曲の位置が届かないため、使えません") : strip_.summary(),
-                     juce::dontSendNotification);
-  strip_.repaint();
-  latency_->part->setEnabled(!playing);  // キャッシュの再生中は、決まった速さになる
-  cacheGap_->part->setEnabled(playing);
+  // 帯と説明は 1 秒に 10 回で足りる
+  if (++tick_ % 3 == 0) {
+    cacheText_.setText(proc_.positionMissing() && cacheMode != CacheMode::Off ? u8("DAW から曲の位置が届かないため、使えません") : strip_.summary(),
+                       juce::dontSendNotification);
+    strip_.repaint();
+  }
+  latency_->part->setEnabled(!playing);  // キャッシュの再生中は、レイテンシーが 0 になる
 
   // 反応の速さによって、使えない動かし方がある。キャッシュは、いつも高品質で作るので全部使える
   const auto profile = skulpit::profileFor(playing ? skulpit::LatencyMode::Quality : readLatencyMode(proc_.state));
@@ -190,10 +191,10 @@ void SkulpitEditor::timerCallback() {
   const int chosen = modes->getSelectedId();
   const bool unusable = (chosen == 1 && !profile.stretch) || (chosen == 3 && !profile.world);
   const bool noModel = proc_.getSampleRate() > 0 && !proc_.usingModel();
-  warning_.setText(noModel ? u8("検出モデルを読み込めないため、簡易検出で動いています")
-                           : u8("この速さでは「波を並べ直す」で動きます"), juce::dontSendNotification);
+  warning_.setText(noModel ? u8("ピッチ検出モデルを読み込めないため、簡易検出（YIN）で動作中")
+                           : u8("このレイテンシーでは PSOLA で動作します"), juce::dontSendNotification);
   warning_.setVisible(noModel || unusable);
-  // 「そのまま通す」の間は、キーと音階は効かない
+  // 「スルー」の間は、キーとスケールは効かない
   const bool scale = *proc_.state.getRawParameterValue(ids::noMidi) < 0.5f;
   root_->part->setEnabled(scale);
   scale_->part->setEnabled(scale);
@@ -245,19 +246,18 @@ void SkulpitEditor::resized() {
     c.part->setBounds(r.removeFromTop(26).reduced(2, 0));
   };
   placeCombo(*cacheMode_, band.removeFromLeft(158));
-  placeCombo(*cacheGap_, band.removeFromLeft(158));
   cacheText_.setBounds(band.withTrimmedLeft(6).withTrimmedTop(16));
   constexpr int gap = 8;
   auto lower = area.removeFromBottom(132);
   area.removeFromBottom(gap);
-  auto pitch = panel("高さ", area.removeFromLeft(300));
+  auto pitch = panel("ピッチ", area.removeFromLeft(300));
   area.removeFromLeft(gap);
-  auto shift = panel("動かし方", area.removeFromLeft(226));
+  auto shift = panel("ピッチシフト", area.removeFromLeft(226));
   area.removeFromLeft(gap);
-  auto voice = panel("声の判定", area);
-  auto sing = panel("歌い方", lower.removeFromLeft(394));
+  auto voice = panel("検出", area);
+  auto sing = panel("エクスプレッション", lower.removeFromLeft(394));
   lower.removeFromLeft(gap);
-  auto level = panel("音量", lower);
+  auto level = panel("ミックス", lower);
 
   auto knobs = [&](juce::Rectangle<int> r, std::initializer_list<Control*> list) {
     const int w = r.getWidth() / static_cast<int>(list.size());

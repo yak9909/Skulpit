@@ -80,6 +80,7 @@ struct OnnxDetector::Impl {
   std::atomic<bool> failed{false}, failNext{false}, quit{false};
   std::atomic<float> voicing{0.5f};
   std::atomic<bool> wait{true};  // 画面側のスレッドから変えられる
+  bool background = false;       // 推論スレッドの優先度を下げる（裏で仕上がりを作る用）
   std::counting_semaphore<> wake{0};
   std::thread worker;
 
@@ -96,6 +97,7 @@ struct OnnxDetector::Impl {
     worker.join();
   }
   void work() {
+    setupWorkerThread(background);
     for (;;) {
       wake.acquire();
       if (quit) return;
@@ -236,6 +238,7 @@ bool OnnxDetector::load(const std::filesystem::path& model) {
     so.SetInterOpNumThreads(1);
     so.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
     so.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+    so.AddConfigEntry("session.set_denormal_as_zero", "1");
     impl_->session.emplace(*impl_->env, model.c_str(), so);
     impl_->modelPath = model;
     ++impl_->loads;
@@ -247,6 +250,7 @@ bool OnnxDetector::load(const std::filesystem::path& model) {
 }
 
 void OnnxDetector::setVoicing(float strength) { impl_->voicing = strength; }
+void OnnxDetector::setBackground(bool on) { impl_->background = on; }
 bool OnnxDetector::waits() const { return impl_->wait; }
 int OnnxDetector::runCount() const { return impl_->runs; }
 int OnnxDetector::loadCount() const { return impl_->loads; }

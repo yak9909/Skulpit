@@ -28,7 +28,7 @@ const char* kUsage =
     "  [--shift psola|stretch|world] [--formant-follow 0..1]\n"
     "  [--formant none|true] [--keep-inflection 0..1] [--voice-strength 0..1]\n"
     "  [--voice-gain <dB>] [--residual-gain <dB>] [--latency quality|low|live]\n"
-    "  [--overlap chord|last]\n"
+    "  [--overlap poly|mono|legato]\n"
     "  [--vibrato <semitones>] [--vibrato-rate <Hz>] [--vibrato-delay <ms>] [--scoop <semitones>] [--scoop-time <ms>]\n"
     "  [--sibilance-gain <dB>]\n"
     "  [--level <rms dB>] [--block 512] [--model <onnx>]\n";
@@ -140,7 +140,9 @@ int runCli(const std::vector<std::string>& args) {
   p.scoopSemis = std::stof(get("scoop", "0"));
   p.scoopMs = std::stof(get("scoop-time", "120"));
   p.sibilanceGainDb = std::stof(get("sibilance-gain", "0"));
-  p.chords = get("overlap", "chord") != "last";
+  const std::string overlap = get("overlap", "poly");  // chord・last は以前の名前
+  p.chords = overlap == "poly" || overlap == "chord";
+  p.legato = overlap == "legato";
   p.voiceGainDb = std::stof(get("voice-gain", "0"));
   p.residualGainDb = std::stof(get("residual-gain", "0"));
   const int block = std::max(1, std::stoi(get("block", "512")));

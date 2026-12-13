@@ -112,9 +112,25 @@ TEST_CASE("chord_changes_do_not_click") {
   for (size_t at : {48000, 60000, 84000}) { INFO("at " << at << " step " << step(at - 1500, at + 1500) << " calm " << calm); CHECK(step(at - 1500, at + 1500) <= 1.25f * calm); }
 }
 
+TEST_CASE("chord_sixteen_voices") {
+  // 16 音を同時に鳴らせる
+  std::vector<Ev> evs;
+  for (int k = 0; k < kVoices; ++k) evs.push_back({0, {Type::On, 48 + 2 * k}});
+  Params p;
+  p.retuneMs = 0;
+  const auto y = render(testsig::vowel(48000, 150, 1.5), evs, p);
+  // 基音だけで見る。比べる高さは、ほかの音の倍音が重ならない所を選んだ
+  auto hz = [](double note) { return 440 * std::exp2((note - 69) / 12); };
+  for (auto [note, off] : {std::pair{48.0, 49.0}, {62.0, 62.5}, {78.0, 78.5}}) {
+    INFO("note " << note << " " << tone(y, 1.0, hz(note)) << " off " << tone(y, 1.0, hz(off)));
+    CHECK(tone(y, 1.0, hz(note)) > tone(y, 1.0, hz(off)) + 10);
+  }
+}
+
 TEST_CASE("chord_more_notes_than_voices_safe") {
   std::vector<Ev> evs;
-  for (int n = 48; n < 60; ++n) evs.push_back({0, {Type::On, n}});
+  static_assert(kVoices == 16);
+  for (int n = 40; n < 40 + 2 * kVoices + 4; ++n) evs.push_back({0, {Type::On, n}});
   evs.push_back({48000, {Type::AllOff}});
   const auto x = testsig::vowel(48000, 150, 2.0);
   const auto y = render(x, evs, Params{});

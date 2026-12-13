@@ -33,7 +33,7 @@ private:
   float sineCenter_ = 60.f, sineDepth_ = 0.f, sinePeriod_ = 4.f;
   double time_ = 0.0;
   struct Held { int note = 0; int id = 0; };  // id：押すたびに変わる番号（同じ高さの弾き直しを見分ける）
-  std::array<Held, 16> stack_{};  // 押されているノート（押した順）
+  std::array<Held, 2 * kVoices> stack_{};  // 押されているノート（押した順）
   int nextId_ = 1;
   int held_ = 0;
   float bend_ = 0.f;

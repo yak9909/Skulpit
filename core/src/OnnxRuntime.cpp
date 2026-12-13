@@ -4,6 +4,7 @@
 #include <windows.h>
 
 #include <onnxruntime_cxx_api.h>
+#include <xmmintrin.h>
 
 #include <mutex>
 #include <string>
@@ -44,6 +45,11 @@ bool initOnnxRuntime(const std::filesystem::path& dll) {
 std::filesystem::path onnxRuntimePath() {
   const std::lock_guard lock(gMutex);
   return gDll ? pathOf(gDll) : std::filesystem::path{};
+}
+
+void setupWorkerThread(bool background) {
+  _mm_setcsr(_mm_getcsr() | 0x8040);  // FTZ と DAZ：ごく小さい数を 0 として扱う（無音に近い所で計算が極端に遅くなるのを防ぐ）
+  if (background) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
 }
 
 std::filesystem::path moduleFolder() {

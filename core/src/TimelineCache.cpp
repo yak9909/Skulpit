@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "skulpit/Engine.h"
+#include "skulpit/OnnxRuntime.h"
 
 namespace skulpit {
 
@@ -14,8 +15,7 @@ constexpr double kMaxPositionMinutes = 240.0;  // 扱える曲の位置の上限
 constexpr int kJobPages = 96;                  // 1 回に作る長さ（約 16 秒）
 constexpr int kWarmPages = 12;                 // 作り始める前に聞かせる長さ（約 2 秒）
 constexpr int kJitter = 32;                    // 位置の報告がこれだけ揺れても、続いているとみなす
-constexpr int kMaxShift = 64;                  // 再生を始めたときの、録音とのずれを探す範囲
-constexpr int64_t kSettleMs = 400;             // つまみや録音が落ち着いたとみなすまでの時間
+constexpr int64_t kSettleMs = 400;            // つまみや録音が落ち着いたとみなすまでの時間
 constexpr float kBendScale = 8191.f;
 
 int64_t nowMs() {
@@ -63,11 +63,14 @@ void TimelineCache::setActive(bool on) {
   if (on == active()) return;
   if (on) {
     quit_ = false;
+    refill();  // 録音をすぐ始められるよう、最初の分はここで用意する
     thread_ = std::thread([this] { work(); });
+    feeder_ = std::thread([this] { feed(); });
   } else {
     quit_ = true;
-    wake_.notify_one();
+    wake_.notify_all();
     thread_.join();
+    feeder_.join();
   }
 }
 
@@ -99,68 +102,13 @@ void TimelineCache::event(int offset, const NoteEvent& e) {
   if (pendingCount_ < static_cast<int>(pending_.size())) pending_[static_cast<size_t>(pendingCount_++)] = {offset, e};
 }
 
-// settling：再生を始めた直後。DAW が念のために送る「全部離す」で、途中から鳴っているノートを消さない
-void TimelineCache::note(const NoteEvent& e, bool settling) {
-  const int n = e.note & 127;
+void TimelineCache::note(const NoteEvent& e) {
   switch (e.type) {
-    case NoteEvent::Type::On:
-      put(now_.held, n, true);
-      put(assumed_, n, false);
-      break;
-    case NoteEvent::Type::Off:
-      if (settling && has(assumed_, n)) break;
-      put(now_.held, n, false);
-      put(assumed_, n, false);
-      break;
-    case NoteEvent::Type::AllOff:
-      if (settling) {
-        now_.held = assumed_;
-        break;
-      }
-      now_.held = assumed_ = {};
-      break;
-    case NoteEvent::Type::Bend:
-      now_.bend = packBend(e.value);
-      assumedBend_ = false;
-      break;
+    case NoteEvent::Type::On: put(now_.held, e.note & 127, true); break;
+    case NoteEvent::Type::Off: put(now_.held, e.note & 127, false); break;
+    case NoteEvent::Type::AllOff: now_.held = {}; break;
+    case NoteEvent::Type::Bend: now_.bend = packBend(e.value); break;
   }
-}
-
-// 録音との差が、音の -60 dB か -90 dBFS より小さければ同じとみなす
-bool TimelineCache::same(const float* const* in, int at, int len, const Page& p, int offset) const {
-  float d = 0.f, e = 0.f;
-  for (int c = 0; c < channels_; ++c) {
-    const float *a = in[c] + at, *b = p.in[static_cast<size_t>(c)].data() + offset;
-    for (int i = 0; i < len; ++i) {
-      d += (a[i] - b[i]) * (a[i] - b[i]);
-      e += a[i] * a[i] + b[i] * b[i];
-    }
-  }
-  return d <= std::max(0.5e-6f * e, 1e-9f * static_cast<float>(len * channels_));
-}
-
-bool TimelineCache::loudEnough(const float* const* in, int at, int len) const {
-  float e = 0.f;
-  for (int i = 0; i < len; ++i) e += in[0][at + i] * in[0][at + i];
-  return len >= 32 && e > 1e-5f * static_cast<float>(len);
-}
-
-// 再生の始まりで、録音とぴったり合うずれを探す。見つからなければ 0
-int TimelineCache::findShift(const float* const* in, int at, int len, int64_t position) const {
-  float e = 0.f;
-  for (int i = 0; i < len; ++i) e += in[0][at + i] * in[0][at + i];
-  for (int d = 1; d <= kMaxShift; ++d)
-    for (int s : {d, -d}) {
-      float diff = 0.f;
-      for (int i = 0; i < len && diff <= 1e-6f * e; ++i) {
-        const int64_t q = position + s + i;
-        const Page* p = q >= 0 ? page(q / kPage) : nullptr;
-        const float v = p ? p->in[0][static_cast<size_t>(q % kPage)] : 0.f;
-        diff += (in[0][at + i] - v) * (in[0][at + i] - v);
-      }
-      if (diff <= 1e-6f * e) return s;
-    }
-  return 0;
 }
 
 TimelineCache::Page* TimelineCache::take(int64_t index) {
@@ -196,123 +144,44 @@ void TimelineCache::write(const float* const* in, int at, int len, int64_t posit
   }
 }
 
-void TimelineCache::mark(Page& p, Segment& s, bool changed) {
-  if (s.changed == changed) return;
-  s.changed = changed;
-  p.changed += changed ? 1 : -1;
-}
-
 int64_t TimelineCache::process(const float* const* in, int n, bool playing, int64_t position, bool record) {
   if (!playing || position < 0 || table_.empty()) {
-    for (int i = 0; i < pendingCount_; ++i) note(pending_[static_cast<size_t>(i)].event, false);
+    for (int i = 0; i < pendingCount_; ++i) note(pending_[static_cast<size_t>(i)].event);
     pendingCount_ = 0;
     running_ = false;
     playhead_ = -1;
     return -1;
   }
-  if (!running_ || std::abs(position + shift_ - expected_) > kJitter) {  // 始まったか、位置が飛んだ
-    running_ = fresh_ = true;
-    shiftKnown_ = false;
-    shift_ = 0;
-    midiWrong_ = 0;
-    segmentWhole_ = segmentBad_ = segmentWritten_ = false;
+  // 報告の小さな揺れは、続いているとみなす。大きく飛んだら（始まり・ループ・頭出し）そこから
+  if (!running_ || std::abs(position - expected_) > kJitter) {
+    running_ = true;
     now_.count = 0;
-    assumed_ = {};
-    assumedBend_ = false;
-    settle_ = position + static_cast<int64_t>(0.02 * sr_);
     expected_ = position;
   }
-  int64_t start = expected_;
+  const int64_t start = expected_;
   int next = 0;
-  for (int at = 0; at < n;) {
+  for (int at = 0; at < n && record;) {
     const int64_t pos = start + at;
     const int offset = static_cast<int>(pos % kPage), begin = offset % kSeg, len = std::min(n - at, kSeg - begin);
     const int64_t index = pos / kPage;
-    const size_t k = static_cast<size_t>(offset / kSeg);
-    Page* p = page(index);
-    Segment* s = p ? &p->segs[k] : nullptr;
-    const bool known = s && s->from <= begin && s->to >= begin + len;
-    const bool match = known && same(in, at, len, *p, offset);
-    if (known && !shiftKnown_ && loudEnough(in, at, len)) {
-      shiftKnown_ = true;
-      const int d = match ? 0 : findShift(in, at, len, pos);
-      if (d != 0 && pos + d >= 0) {
-        start += d;
-        shift_ += d;
-        continue;
-      }
-    }
-    if (fresh_) {
-      // 途中から始まったので、録音のとおりノートが押されているとみなす（DAW は途中のノートを送り直さないことがある）
-      if (known) {
-        now_.held = assumed_ = s->midi.held;
-        now_.bend = s->midi.bend;
-        assumedBend_ = true;
-        // この区切りの中で始まるノートは、まだ押されていない
-        for (int i = 0; i < s->midi.count; ++i)
-          if (const Event& e = s->midi.list[static_cast<size_t>(i)]; e.at >= begin && static_cast<NoteEvent::Type>(e.type) == NoteEvent::Type::On) {
-            put(now_.held, e.note, false);
-            put(assumed_, e.note, false);
-          }
-      }
-      fresh_ = false;
-    }
-    if (begin == 0) {
-      now_.count = 0;
-      segmentWhole_ = true;
-      segmentBad_ = segmentWritten_ = false;
-    }
-
+    if (begin == 0) now_.count = 0;
     for (; next < pendingCount_ && pending_[static_cast<size_t>(next)].offset < at + len; ++next) {
       const Pending& e = pending_[static_cast<size_t>(next)];
-      note(e.event, pos < settle_);
+      note(e.event);
       if (now_.count < now_.list.size())
         now_.list[now_.count++] = {static_cast<uint8_t>(begin + std::clamp(e.offset - at, 0, len - 1)), static_cast<uint8_t>(e.event.type),
                                    static_cast<uint8_t>(e.event.note & 127), packBend(e.event.value)};
     }
-    const bool ends = begin + len == kSeg;
-    bool midiDiffers = false;
-    if (known && ends) {
-      // みなしで押しているノートは、録音で離されたら一緒に離す
-      for (size_t w = 0; w < 2; ++w) {
-        now_.held[w] = (now_.held[w] & ~assumed_[w]) | (assumed_[w] & s->midi.held[w]);
-        assumed_[w] &= s->midi.held[w];
-      }
-      if (assumedBend_) now_.bend = s->midi.bend;
-      midiDiffers = now_.held != s->midi.held || std::abs(now_.bend - s->midi.bend) > 2;
-      midiWrong_ = midiDiffers ? midiWrong_ + 1 : 0;
-    }
-
-    const bool unsure = !shiftKnown_;  // ずれを確かめるまでは、違うと決めつけない
-    if (record && (!known || (!match && !unsure))) {
-      write(in, at, len, pos);
-      segmentWritten_ = true;
-      if (!page(index)) segmentWritten_ = false;
-    } else if (record && known && !match) {
-      write(in, at, len, pos);
-      segmentWritten_ = true;
-    }
-    if (known && !match && !unsure) segmentBad_ = true;
-
-    if (record) {
-      if (segmentWritten_ || midiDiffers) {
-        p = page(index);
-        Segment& t = p->segs[k];
-        t.midi = now_;
-        mark(*p, t, false);
-        p->revision.fetch_add(1, std::memory_order_acq_rel);
-        writing_ = index;
-        wroteAt_ = nowMs();
-      } else if (known && ends && segmentWhole_) {
-        mark(*p, *s, false);
-      }
-    } else if (known) {
-      if (segmentBad_ || midiWrong_ >= 2) mark(*p, *s, true);  // MIDI の 1 区切りだけの食い違いは、時刻の揺れとみなす
-      else if (ends && segmentWhole_ && midiWrong_ == 0) mark(*p, *s, false);
+    write(in, at, len, pos);
+    if (Page* p = page(index)) {
+      p->segs[static_cast<size_t>(offset / kSeg)].midi = now_;
+      p->revision.fetch_add(1, std::memory_order_acq_rel);
+      writing_ = index;
+      wroteAt_ = nowMs();
     }
     at += len;
   }
-  for (; next < pendingCount_; ++next) note(pending_[static_cast<size_t>(next)].event, false);
+  for (; next < pendingCount_; ++next) note(pending_[static_cast<size_t>(next)].event);
   pendingCount_ = 0;
   expected_ = start + n;
   playhead_ = start;
@@ -326,14 +195,8 @@ uint64_t TimelineCache::keyOf(int64_t index) const {
   return static_cast<uint64_t>(paramsRevision_.load(std::memory_order_acquire)) << 40 | (sum & ((uint64_t{1} << 40) - 1));
 }
 
-bool TimelineCache::changedNear(int64_t index) const {
-  for (int64_t i = index - kSpread; i <= index + kSpread; ++i)
-    if (const Page* p = page(i); p && p->changed > 0) return true;
-  return false;
-}
-
 bool TimelineCache::usable(int64_t index, const Page* p) const {
-  return p && p->key.load(std::memory_order_acquire) == keyOf(index) && !changedNear(index);
+  return p && p->key.load(std::memory_order_acquire) == keyOf(index);
 }
 
 void TimelineCache::read(float* const* out, int64_t position, int n, bool* ok) const {
@@ -377,7 +240,6 @@ void TimelineCache::read(float* const* out, int64_t position, int n, bool* ok) c
 TimelineCache::State TimelineCache::state(int64_t index) const {
   const Page* p = page(index);
   if (!p || p->revision == 0) return State::Empty;
-  if (changedNear(index)) return State::Changed;
   return usable(index, p) ? State::Ready : State::Waiting;
 }
 
@@ -390,10 +252,24 @@ bool TimelineCache::idle() const {
 
 // ---- 裏のスレッド ----
 
-void TimelineCache::work() {
+void TimelineCache::refill() {
+  for (auto& s : spare_)
+    if (!s.load(std::memory_order_acquire)) s.store(new Page, std::memory_order_release);
+}
+
+// 空のページの用意は、レンダリングと分けて普通の優先度で行う（PC が混んでいても録音が抜けないように）
+void TimelineCache::feed() {
+  setupWorkerThread(false);
   while (!quit_) {
-    for (auto& s : spare_)
-      if (!s.load(std::memory_order_acquire)) s.store(new Page, std::memory_order_release);
+    refill();
+    std::unique_lock lock(wakeLock_);
+    wake_.wait_for(lock, std::chrono::milliseconds(20), [this] { return quit_.load(); });
+  }
+}
+
+void TimelineCache::work() {
+  setupWorkerThread(true);
+  while (!quit_) {
     int64_t from = 0;
     int count = 0;
     if (nextJob(from, count)) {
@@ -432,6 +308,7 @@ bool TimelineCache::nextJob(int64_t& from, int& count) const {
 bool TimelineCache::render(int64_t from, int count) {
   if (!renderer_) {
     renderer_ = std::make_unique<Renderer>();
+    renderer_->engine.setBackground(true);
     renderer_->engine.prepare(sr_, kSeg, channels_, model_);
     renderer_->engine.target().setSource(TargetSource::Midi);
   }

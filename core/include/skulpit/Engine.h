@@ -27,6 +27,7 @@ namespace skulpit {
 class Engine {
 public:
   void setProfile(const LatencyProfile& p) { profile_ = p; }  // 次の prepare から効く
+  void setBackground(bool on) { onnx_.setBackground(on); }    // 次の prepare から効く。検出のスレッドの優先度を最も低くする
   const LatencyProfile& profile() const { return profile_; }
   void prepare(double sr, int maxBlock, int numChannels, const std::filesystem::path& modelPath = {});
   void reset();

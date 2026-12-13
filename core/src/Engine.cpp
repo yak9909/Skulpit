@@ -147,10 +147,9 @@ void Engine::reset() {
   smoother_.reset();
   if (useLive_) live_.reset();
   target_.reset();
-  if (profile_.stretch) resetShifter(ShiftMode::Stretch);
-  if (profile_.world) resetShifter(ShiftMode::World);
-  resetShifter(ShiftMode::Psola);
+  // 使う方式だけを消す（ほかの方式は動かしておらず、切り替えるときに shiftHop が消す）。16 ボイス分を全部消すと重いため
   mode_ = wantedMode();
+  resetShifter(mode_);
   warmHops_ = 0;
   modeFade_ = 0.f;
   for (auto& d : audioDelay_d_) d.clear();
@@ -355,7 +354,10 @@ void Engine::shiftHop(const HopInfo& now, int64_t jo) {
   mixGains(jo);
   float* out[2] = {shifted_[0].data(), shifted_[numCh_ - 1].data()};
   const ShiftMode wanted = wantedMode();
-  if (hopCount_ == 1) mode_ = wanted;  // 最初の音の前なら、そのまま替える
+  if (hopCount_ == 1 && wanted != mode_) {  // 最初の音の前なら、そのまま替える
+    mode_ = wanted;
+    resetShifter(mode_);
+  }
   runShifter(mode_, out, now);
   if (modeFade_ <= 0.f && wanted != (warmHops_ > 0 ? nextMode_ : mode_)) {
     warmHops_ = 0;

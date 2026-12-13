@@ -13,12 +13,11 @@ inline constexpr const char *shiftMode = "shiftMode", *formantFollow = "formantF
                             *limiter = "limiter", *bypass = "bypass", *latencyMode = "latencyMode", *overlap = "overlap",
                             *vibrato = "vibrato", *vibratoRate = "vibratoRate", *vibratoDelay = "vibratoDelay", *scoop = "scoop",
                             *scoopTime = "scoopTime", *sibilance = "sibilance",
-                            *cacheMode = "cacheMode", *cacheGap = "cacheGap";
+                            *cacheMode = "cacheMode";
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 skulpit::LatencyMode readLatencyMode(const juce::AudioProcessorValueTreeState&);
 enum class CacheMode { Off, Record, Play };
 CacheMode readCacheMode(const juce::AudioProcessorValueTreeState&);
-bool readGapSilent(const juce::AudioProcessorValueTreeState&);  // キャッシュが無い所を無音にするか
 skulpit::Params readParams(const juce::AudioProcessorValueTreeState&);  // 音声スレッドから呼んでよい

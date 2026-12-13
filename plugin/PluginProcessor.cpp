@@ -27,19 +27,18 @@ SkulpitProcessor::SkulpitProcessor()
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       state(*this, nullptr, "Skulpit", createLayout()) {
   bypass_ = dynamic_cast<juce::AudioParameterBool*>(state.getParameter(ids::bypass));
-  for (const char* id : {ids::latencyMode, ids::cacheMode, ids::cacheGap}) state.addParameterListener(id, this);
+  for (const char* id : {ids::latencyMode, ids::cacheMode}) state.addParameterListener(id, this);
 }
 
 SkulpitProcessor::~SkulpitProcessor() {
-  for (const char* id : {ids::latencyMode, ids::cacheMode, ids::cacheGap}) state.removeParameterListener(id, this);
+  for (const char* id : {ids::latencyMode, ids::cacheMode}) state.removeParameterListener(id, this);
   cancelPendingUpdate();
 }
 
 SkulpitProcessor::Setup SkulpitProcessor::wantedSetup() const {
   Setup s;
   s.cached = readCacheMode(state) == CacheMode::Play;
-  s.silent = s.cached && readGapSilent(state);
-  s.latency = s.cached ? skulpit::LatencyMode::Live : readLatencyMode(state);  // 無い所の代わりの音は、いちばん速い設定で作る
+  s.latency = readLatencyMode(state);
   return s;
 }
 
@@ -74,8 +73,8 @@ void SkulpitProcessor::prepareToPlay(double sampleRate, int maximumBlock) {
   engine_.prepare(sampleRate, maximumBlock, channels_, skulpit::moduleFolder() / "swift_f0.onnx");
   engine_.target().setSource(skulpit::TargetSource::Midi);
   usingModel_ = engine_.usingModel();
-  // 無音で埋めるなら遅れは 0。リアルタイムの音で埋めるなら、その遅れにキャッシュの音もそろえる
-  latency_ = setup_.silent ? 0 : engine_.latencySamples();
+  // キャッシュの再生中はエンジンを動かさないので、遅れは 0
+  latency_ = setup_.cached ? 0 : engine_.latencySamples();
   setLatencySamples(latency_);
   for (auto& d : dry_) d.assign(static_cast<size_t>(juce::jmax(1, latency_)), 0.f);
   cache_.prepare(sampleRate, channels_, skulpit::moduleFolder() / "swift_f0.onnx");
@@ -125,8 +124,9 @@ void SkulpitProcessor::run(juce::AudioBuffer<float>& audio, const juce::MidiBuff
   engine_.setParams(params);
   const CacheMode cacheMode = cache_.active() ? readCacheMode(state) : CacheMode::Off;
   if (cacheMode != CacheMode::Off) cache_.setParams(params);
-  for (const auto m : midi)
-    if (skulpit::NoteEvent e; parse(m, e)) engine_.addEvent(m.samplePosition, e);
+  if (!setup_.cached)
+    for (const auto m : midi)
+      if (skulpit::NoteEvent e; parse(m, e)) engine_.addEvent(m.samplePosition, e);
   auto nextMidi = midi.cbegin();
 
   const float bypassTo = bypassed ? 1.f : 0.f;
@@ -148,12 +148,13 @@ void SkulpitProcessor::run(juce::AudioBuffer<float>& audio, const juce::MidiBuff
         if (skulpit::NoteEvent e; parse(*nextMidi, e)) cache_.event((*nextMidi).samplePosition - start, e);
       const juce::int64 at = cache_.process(part, len, playing && songAt >= 0, songAt + start, cacheMode == CacheMode::Record);
       float* to[2] = {cached_[0].data(), cached_[static_cast<size_t>(channels - 1)].data()};
-      if (setup_.cached && at >= 0) cache_.read(to, at - latency_, len, cachedOk_.data());
+      if (setup_.cached && at >= 0) cache_.read(to, at, len, cachedOk_.data());
       else cachedOk_.fill(false);
     }
     dryPos_ = (dryPos_ + static_cast<size_t>(len)) % dry_[0].size();
 
-    engine_.process(part, channels, len);
+    // キャッシュの再生中は、録音していない所を必ず無音にするので、エンジンは動かさない
+    if (!setup_.cached) engine_.process(part, channels, len);
 
     for (int i = 0; i < len; ++i) {
       if (setup_.cached) cacheMix_ += juce::jlimit(-bypassStep_, bypassStep_, (cachedOk_[static_cast<size_t>(i)] ? 1.f : 0.f) - cacheMix_);
@@ -162,10 +163,7 @@ void SkulpitProcessor::run(juce::AudioBuffer<float>& audio, const juce::MidiBuff
       for (size_t c = 0; c < static_cast<size_t>(channels); ++c) {
         const float d = delayed_[c][static_cast<size_t>(i)];
         float& y = part[c][i];
-        if (setup_.cached) {
-          if (setup_.silent) y = 0.f;
-          y += cacheMix_ * (cached_[c][static_cast<size_t>(i)] - y);
-        }
+        if (setup_.cached) y = cacheMix_ * cached_[c][static_cast<size_t>(i)];
         if (bypassMix_ >= 1.f) y = d;
         else if (bypassMix_ > 0.f) y += bypassMix_ * (d - y);
         if (fade > 0.f) y += fade * from_[c];

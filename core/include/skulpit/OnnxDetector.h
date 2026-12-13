@@ -24,6 +24,7 @@ public:
   int runCount() const;                           // prepare の後に推論した回数（試験用）
   int loadCount() const;                          // モデルを読み込んだ回数（試験用）
   void setProfile(const LatencyProfile& p);       // prepare の前に呼ぶ
+  void setBackground(bool on);                    // prepare の前に呼ぶ。推論スレッドの優先度を最も低くする
   void prepare(double sr);                        // load の後に呼ぶ。ここで全部を確保する
   void reset();       // 推論スレッドが動いていれば、終わるまで待つ
   bool tryReset();    // 待たない。動いていれば何もせず false

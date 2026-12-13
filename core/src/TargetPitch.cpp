@@ -134,7 +134,8 @@ void TargetPitch::next(float srcHz, const Params& p, std::array<float, kVoices>&
     voices_[at].on = true;
     voices_[at].note = h.note;
     voices_[at].id = h.id;
-    voices_[at].age = -1.0;
+    // レガート：重なって移ったノートは、しゃくりとビブラートを続ける
+    if (!(p.legato && !p.chords && freed[at])) voices_[at].age = -1.0;
   }
 
   const float r = p.retuneMs > 0.f ? static_cast<float>(1.0 - std::exp(-frameSec_ / (p.retuneMs / 1000.0))) : 1.f;

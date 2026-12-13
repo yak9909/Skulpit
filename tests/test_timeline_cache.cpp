@@ -119,41 +119,36 @@ TEST_CASE("cache_plays_finished_sound") {
   CHECK(d < 0.01 * s);
 }
 
-TEST_CASE("cache_marks_small_change_and_never_overwrites") {
-  Rig r;
-  const auto x = song(8.0);
-  r.play(x, true);
-  r.finish();
-  auto edited = x;
-  for (size_t i = 4 * 48000; i < 4 * 48000 + 9600; ++i) edited[i] *= 1.02f;  // 0.17 dB だけ
-  auto o = r.play(edited, false);
-  CHECK(share(o.ok, 0, 3.9) == 1.0);
-  CHECK(share(o.ok, 4.02, 5.0) == 0.0);  // 変わった所と、その直後は使わない
-  CHECK(share(o.ok, 5.6, 7.9) == 1.0);
-  CHECK(r.at(4.1) == State::Changed);
-  CHECK(r.at(3.5) == State::Changed);  // 手前も影響を受ける
-  CHECK(r.at(2.0) == State::Ready);
-  CHECK(r.at(7.0) == State::Ready);
-  r.finish();
-  o = r.play(edited, false);
-  CHECK(share(o.ok, 3.5, 5.0) == 0.0);  // 再生しただけでは直らない
-  r.play(x, false);                     // 元の内容に戻せば、また使える
-  o = r.play(x, false);
-  CHECK(share(o.ok, 0, 7.9) == 1.0);
-}
-
-TEST_CASE("cache_record_again_fixes_changed_part") {
+TEST_CASE("cache_playback_ignores_input") {
+  // 再生では、届いた音と録音を比べない。途中から始めても、音が違っても、仕上がりがそのまま出る
   Rig r;
   const auto x = song(8.0);
   r.play(x, true);
   r.finish();
   auto edited = x;
   for (size_t i = 4 * 48000; i < 5 * 48000; ++i) edited[i] *= 0.5f;
-  r.play(edited, false);
-  CHECK(r.count(State::Changed) > 0);
-  r.play(edited, true);
+  auto o = r.play(edited, false, 3 * 48000);
+  CHECK(share(o.ok, 0, 4.9) == 1.0);
+  CHECK(r.count(State::Ready) == r.c->lastPage() - r.c->firstPage() + 1);
+  r.notes = {{0, {Type::On, 64}}};
+  o = r.play(x, false, 48000);
+  CHECK(share(o.ok, 0, 6.9) == 1.0);
+  CHECK(near(pitch(o.y, 1.0), 261.63));  // 録音したときのノートのまま
+}
+
+TEST_CASE("cache_record_again_replaces_part") {
+  Rig r;
+  const auto x = song(8.0);
+  r.play(x, true);
   r.finish();
-  CHECK(r.count(State::Changed) == 0);
+  auto edited = x;  // 4〜5 秒を半分の音量に。境目は 10 ms でなめらかにする（つなぎ目だけを調べるため）
+  for (size_t i = 4 * 48000 - 480; i < 5 * 48000 + 480; ++i) {
+    const double in = std::clamp((static_cast<double>(i) - (4 * 48000 - 480)) / 480, 0.0, 1.0);
+    const double out = std::clamp((5 * 48000 + 480 - static_cast<double>(i)) / 480, 0.0, 1.0);
+    edited[i] *= static_cast<float>(1.0 - 0.5 * std::min(in, out));
+  }
+  r.play(edited, true, 3 * 48000, 6 * 48000);
+  r.finish();
   const auto o = r.play(edited, false);
   CHECK(share(o.ok, 0, 7.9) == 1.0);
   double loud = 0, soft = 0;
@@ -175,7 +170,7 @@ TEST_CASE("cache_record_again_fixes_changed_part") {
   CHECK(step <= 1.4f * normal);
 }
 
-TEST_CASE("cache_notices_midi_change") {
+TEST_CASE("cache_record_again_replaces_notes") {
   Rig r;
   const auto x = song(8.0);
   r.notes = {{0, {Type::On, 60}}, {3 * 48000, {Type::Off, 60}}, {3 * 48000, {Type::On, 64}}, {4 * 48000, {Type::Off, 64}}, {4 * 48000, {Type::On, 60}}};
@@ -185,39 +180,21 @@ TEST_CASE("cache_notices_midi_change") {
   CHECK(share(o.ok, 0, 7.9) == 1.0);
   CHECK(near(pitch(o.y, 3.25), 329.63));
   r.notes[2].e.note = r.notes[3].e.note = 65;
-  o = r.play(x, false);
-  CHECK(share(o.ok, 3.05, 4.0) == 0.0);
-  CHECK(share(o.ok, 6.0, 7.9) == 1.0);
-  CHECK(r.at(3.5) == State::Changed);
-  r.notes[2].e.note = r.notes[3].e.note = 64;
-  r.play(x, false);
-  CHECK(r.count(State::Changed) == 0);
-}
-
-TEST_CASE("cache_start_inside_note") {
-  // ノートの途中から再生しても、変わったとは見なさない。DAW が離す合図を送るかどうかにもよらない
-  Rig r;
-  const auto x = song(6.0);
-  r.notes = {{48000, {Type::On, 60}}, {4 * 48000, {Type::Off, 60}}};
   r.play(x, true);
   r.finish();
-  CHECK(share(r.play(x, false, 2 * 48000).ok, 0, 3.9) == 1.0);
-  r.notes = {{2 * 48000, {Type::AllOff}}};  // 始めに「全部離す」を送り、途中のノートの終わりは送らない DAW
-  CHECK(share(r.play(x, false, 2 * 48000).ok, 0, 3.9) == 1.0);
-  CHECK(r.count(State::Changed) == 0);
+  o = r.play(x, false);
+  CHECK(share(o.ok, 0, 7.9) == 1.0);
+  CHECK(near(pitch(o.y, 3.25), 349.23));
 }
 
-TEST_CASE("cache_tolerates_position_jitter_and_offset") {
-  // 位置の報告が数サンプル揺れたり、始まりがずれたりしても、同じ音なら使える
+TEST_CASE("cache_tolerates_position_jitter") {
+  // 位置の報告が数サンプル揺れても、続いているとみなす
   Rig r;
   const auto x = song(5.0);
+  r.report = [](int64_t t) { return t + (t / 480) % 3; };
   r.play(x, true);
   r.finish();
-  r.report = [](int64_t t) { return t + (t / 480) % 3; };
-  CHECK(share(r.play(x, false).ok, 0.05, 4.9) > 0.999);
-  r.report = [](int64_t t) { return t + 37; };
-  CHECK(share(r.play(x, false).ok, 0.05, 4.9) > 0.999);
-  CHECK(r.count(State::Changed) == 0);
+  CHECK(share(r.play(x, false).ok, 0.05, 4.9) == 1.0);
 }
 
 TEST_CASE("cache_remakes_after_knob_change") {
@@ -248,6 +225,7 @@ TEST_CASE("cache_gaps_loops_and_clear") {
   CHECK(share(o.ok, 3.1, 5.9) == 0.0);
   CHECK(share(o.ok, 6, 8) == 1.0);
   CHECK(r.at(4.5) == State::Empty);
+  CHECK(r.at(2.0) == State::Ready);
   for (int k = 0; k < 3; ++k) CHECK(share(r.play(x, false, 6 * 48000, 7 * 48000).ok, 0, 1) == 1.0);
   r.c->clear();
   CHECK(r.c->lastPage() == -1);
