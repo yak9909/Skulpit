@@ -3,7 +3,8 @@
 // 生きている間の operator new の回数を数える
 class AllocGuard {
 public:
-  AllocGuard();
+  // thisThreadOnly：ほかのスレッドの確保は数えない
+  explicit AllocGuard(bool thisThreadOnly = false);
   ~AllocGuard();
   long count() const;
 };

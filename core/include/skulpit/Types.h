@@ -51,6 +51,7 @@ struct Params {
   int   scaleRoot = 0;             // 0 = C
   uint16_t scaleMask = 0x0FFF;     // 12 ビット。0x0FFF = クロマチック、0x0AB5 = メジャー
   float pitchBendRangeSemis = 2.0f;
+  bool operator==(const Params&) const = default;
   float sibilanceGainDb = 0.0f;    // サ行などの高い雑音の音量（residualGainDb に重ねて掛かる）
   // ビブラート：ノートの中で声が始まって vibratoDelayMs たってから、±vibratoSemis 半音で揺らす
   float vibratoSemis = 0.0f, vibratoHz = 5.5f, vibratoDelayMs = 300.0f;
